@@ -1,5 +1,7 @@
 // Estimate aggregate net battery energy from ordinary controller logs.
 // The feature coefficients are empirical and cannot identify individual motors.
+#include "../common/csv.hpp"
+#include "../common/qr.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -71,13 +73,7 @@ string getLine(istream &in) {
     s.pop_back();
   return s;
 }
-double number(const string &field) {
-  size_t j = 0;
-  double v = stod(field, &j);
-  if (j != field.size() || !isfinite(v))
-    throw runtime_error("expected finite number");
-  return v;
-}
+using csv::number;
 Format parse(const Fields &names) {
   for (auto f : vector<Format>{{1, true, false, false},
                                {1, true, true, false},
@@ -102,7 +98,7 @@ Data load(const string &file, bool labels) {
   if (!input)
     throw runtime_error("cannot open " + file);
   auto header = split(getLine(input));
-  size_t width = header.size();
+  const auto width = header.size();
   Meter meter = Meter::None;
   if (labels) {
     if (width >= 2 && header.back() == "wh") {
@@ -126,20 +122,17 @@ Data load(const string &file, bool labels) {
     try {
       if (!line.empty() && line.back() == '\r')
         line.pop_back();
-      auto v = split(line);
-      if (v.size() != width)
-        throw runtime_error("wrong column count");
+      csv::Row fields{line};
       Row row{};
-      row.time = number(v[0]);
+      row.time = fields.number();
       if (!log.rows.empty() && row.time <= log.rows.back().time)
         throw runtime_error("time must increase");
       row.x[0] = 1;
-      size_t j = 1;
       for (int k = 0; k < f.n; k++) {
-        double u = f.command ? number(v[j++]) : 0;
-        double w = number(v[j++]);
-        double s = f.current ? number(v[j++]) : u;
-        double delta = f.temperature ? number(v[j++]) - 25. : 0;
+        double u = f.command ? fields.number() : 0;
+        double w = fields.number();
+        double s = f.current ? fields.number() : u;
+        double delta = f.temperature ? fields.number() - 25. : 0;
         if (f.temperature && delta <= -298.15)
           throw runtime_error("temperature below absolute zero");
         double sw = s * w;
@@ -151,22 +144,26 @@ Data load(const string &file, bool labels) {
       if (!valid(row.x))
         throw runtime_error("feature overflow");
       if (labels) {
-        row.metered = v[j] != "?";
-        if (!row.metered) {
-          if (meter != Meter::Wh && v[j + 1] != "?")
+        double first = fields.number(true);
+        row.metered = isfinite(first);
+        if (meter == Meter::Wh)
+          row.counter = first;
+        else {
+          double second = fields.number(true);
+          if (row.metered != isfinite(second))
             throw runtime_error("mark both missing BMS columns with ?");
-        } else {
-          if (meter == Meter::Wh || meter == Meter::Ah)
-            row.counter = number(v[j++]);
-          if (meter != Meter::Wh) {
-            row.voltage = number(v[j++]);
-            if (row.voltage <= 0)
-              throw runtime_error("voltage must be positive");
+          if (meter == Meter::Ah) {
+            row.counter = first;
+            row.voltage = second;
+          } else {
+            row.voltage = first;
+            row.current = second;
           }
-          if (meter == Meter::VI)
-            row.current = number(v[j++]);
+          if (row.voltage <= 0)
+            throw runtime_error("voltage must be positive");
         }
       }
+      fields.finish();
       log.rows.push_back(row);
     } catch (const exception &e) {
       throw runtime_error(file + ":" + to_string(log.rows.size() + 2) + " " +
@@ -260,41 +257,27 @@ X regress(const Blocks &b, int mask) {
   for (int j = 0; j < cols; ++j)
     if ((mask >> j & 1) && (!(norm[j] > 1e-12) || !isfinite(norm[j])))
       throw Insufficient();
-  array<array<double, cols + 1>, cols> R{};
-  for (auto &w : b) {
-    array<double, cols + 1> row{};
-    for (int j = 0; j < cols; j++)
-      if (mask >> j & 1)
-        row[j] = sqrt(w.seconds) * w.x[j] / norm[j];
-    row.back() = sqrt(w.seconds) * w.watts;
-    for (int j = 0; j < cols; j++) {
-      if (!(mask >> j & 1))
-        continue;
-      double d = hypot(R[j][j], row[j]);
-      if (!d)
-        continue;
-      double c = R[j][j] / d, s = row[j] / d;
-      for (int k = j; k <= cols; k++) {
-        double a = R[j][k], v = row[k];
-        R[j][k] = c * a + s * v;
-        row[k] = -s * a + c * v;
-      }
-    }
-  }
-  X beta{};
-  for (int j = cols - 1; j >= 0; j--) {
-    if (!(mask >> j & 1))
-      continue;
-    if (R[j][j] < 1e-4)
-      throw Insufficient();
-    double y = R[j][cols];
-    for (int k = j + 1; k < cols; k++)
-      y -= R[j][k] * beta[k];
-    beta[j] = y / R[j][j];
-  }
+  // Pack the active columns in increasing order, including sparse mask 23.
+  int n = 0;
+  array<int, cols> active{};
   for (int j = 0; j < cols; j++)
     if (mask >> j & 1)
-      beta[j] /= norm[j];
+      active[n++] = j;
+  lsq::QR<cols> qr(n);
+  for (auto &w : b) {
+    lsq::QR<cols>::Row row{};
+    double scale = sqrt(w.seconds);
+    for (int k = 0; k < n; k++) {
+      int j = active[k];
+      row[k] = scale * w.x[j] / norm[j];
+    }
+    row.back() = scale * w.watts;
+    qr.add(row);
+  }
+  auto solution = qr.solve(0., 1e-4, Insufficient());
+  X beta{};
+  for (int k = 0; k < n; k++)
+    beta[active[k]] = solution[k] / norm[active[k]];
   if (!valid(beta))
     throw Insufficient();
   return beta;

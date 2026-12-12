@@ -1,10 +1,11 @@
+#include "common/csv.hpp"
 #include "src/power.hpp"
-#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 using namespace std;
 using namespace sid;
@@ -22,6 +23,7 @@ const char *usage =
   --watts W                 add weighted pack power residuals
   --thermal W               add winding, housing and pack temperature errors
   --replay                  predict from XML/MJB without fitting (one or more CSVs)
+  --dense                   do not group independent finite differences
   --solver lm|de|hybrid     local, differential evolution, or DE then LM
   --params FILE             lines: type target[,target] lower upper
   --train FILE              additional training trajectory (repeatable)
@@ -46,23 +48,32 @@ int main(int argc, char **argv) try {
   vector<string> paths, additional;
   string config, powerFile, output = ".";
   bool replay = false;
+  const map<string, bool *> flags{{"--onboard", &cfg.onboard},
+                                  {"--from-rest", &cfg.fromRest},
+                                  {"--replay", &replay},
+                                  {"--dense", &o.dense}};
+  const map<string, string *> files{{"--params", &config},
+                                    {"--iq-map", &cfg.iqMap},
+                                    {"--power", &powerFile},
+                                    {"--out", &output},
+                                    {"--solver", &o.solver}};
+  const map<string, double *> weights{{"--volts", &cfg.volts},
+                                      {"--amps", &cfg.amps},
+                                      {"--watts", &cfg.watts},
+                                      {"--thermal", &cfg.thermal},
+                                      {"--iq-weight", &cfg.iqWeight},
+                                      {"--velocity", &cfg.velocity},
+                                      {"--translation", &cfg.translation},
+                                      {"--huber", &o.huber}};
   for (int i = 1; i < argc; i++) {
     string key = argv[i];
-    if (key == "--onboard") {
-      cfg.onboard = true;
-      continue;
-    }
-    if (key == "--from-rest") {
-      cfg.fromRest = true;
-      continue;
-    }
-    if (key == "--replay") {
-      replay = true;
-      continue;
-    }
     if (key == "--help") {
       cout << usage;
       return 0;
+    }
+    if (flags.count(key)) {
+      *flags.at(key) = true;
+      continue;
     }
     if (key.rfind("--", 0) != 0) {
       paths.push_back(key);
@@ -70,51 +81,26 @@ int main(int argc, char **argv) try {
     }
     if (++i >= argc)
       throw runtime_error("missing value: " + key);
-    string value = argv[i];
-    auto number = [&]() {
-      size_t pos;
-      double x = stod(value, &pos);
-      if (pos != value.size() || !isfinite(x) || x < 0)
-        throw runtime_error("invalid " + key);
-      return x;
-    };
+    if (files.count(key)) {
+      *files.at(key) = argv[i];
+      continue;
+    }
+    if (key == "--train") {
+      additional.emplace_back(argv[i]);
+      continue;
+    }
+    double x = csv::number(argv[i]);
     auto integer = [&](int low, int high) {
-      double x = number();
       if (x < low || x > high || floor(x) != x)
         throw runtime_error("out of range: " + key);
       return int(x);
     };
-    if (key == "--iq-map")
-      cfg.iqMap = value;
-    else if (key == "--cold-start") {
-      size_t n;
-      cfg.cold = stod(value, &n);
-      if (n != value.size() || !isfinite(cfg.cold) || cfg.cold <= -273.15)
-        throw runtime_error("invalid temperature");
-    } else if (key == "--soc") {
-      cfg.soc = number();
-      if (cfg.soc > 1)
-        throw runtime_error("--soc expects [0,1]");
-    } else if (key == "--iq-weight")
-      cfg.iqWeight = number();
-    else if (key == "--power")
-      powerFile = value;
-    else if (key == "--volts")
-      cfg.volts = number();
-    else if (key == "--amps")
-      cfg.amps = number();
-    else if (key == "--watts")
-      cfg.watts = number();
-    else if (key == "--thermal")
-      cfg.thermal = number();
-    else if (key == "--params")
-      config = value;
-    else if (key == "--out")
-      output = value;
-    else if (key == "--train")
-      additional.push_back(value);
-    else if (key == "--solver")
-      o.solver = value;
+    if (key == "--cold-start" && x > -273.15)
+      cfg.cold = x;
+    else if (key == "--soc" && x >= 0 && x <= 1)
+      cfg.soc = x;
+    else if (weights.count(key) && x >= 0)
+      *weights.at(key) = x;
     else if (key == "--iterations")
       o.iterations = integer(1, 10000);
     else if (key == "--generations")
@@ -125,16 +111,10 @@ int main(int argc, char **argv) try {
       o.threads = integer(1, 128);
     else if (key == "--seed")
       o.seed = integer(0, 2147483647);
-    else if (key == "--huber")
-      o.huber = number();
-    else if (key == "--velocity")
-      cfg.velocity = number();
-    else if (key == "--translation")
-      cfg.translation = number();
     else if (key == "--window")
       cfg.window = integer(1, 2147483647);
     else
-      throw runtime_error("unknown option " + key);
+      throw runtime_error("invalid option or value: " + key);
   }
   if (paths.size() < (replay ? 2u : 3u) || cfg.translation == 0 ||
       (replay && (!config.empty() || !additional.empty() || cfg.window ||
@@ -162,12 +142,6 @@ int main(int argc, char **argv) try {
   if (!powerFile.empty())
     cfg.power = make_shared<Power>(Power::load(powerFile, m));
   Spec spec = replay ? Spec{} : parameters(m, config, cfg.power.get());
-  Vec start;
-  vector<Bound> bounds;
-  for (auto &p : spec) {
-    start.push_back(p.initial);
-    bounds.push_back(p.bound);
-  }
   vector<Recording> train, test;
   auto load = [&](const string &path, bool fitting) {
     for (auto &t : train)
@@ -238,12 +212,7 @@ int main(int argc, char **argv) try {
         if (filesystem::equivalent(path, input))
           throw runtime_error("output would overwrite input: " + input);
   }
-  auto p =
-      replay
-          ? Vec{}
-          : optimize(
-                [&](const Vec &x) { return simulate(m, spec, x, train, cfg); },
-                start, bounds, o);
+  auto p = replay ? Vec{} : optimize(m, spec, train, cfg, o);
   filesystem::create_directories(output);
   size_t sequence = 0;
   bool linear = false, angular = false;

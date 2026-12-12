@@ -40,6 +40,8 @@ Recording onboardTrace(const std::string &, const mjModel *, const Settings &);
 Recording readTrace(const std::string &, const mjModel *, const Settings &);
 Spec parameters(const mjModel *, const std::string &, const Power *);
 void applyParams(mjModel *, const Spec &, const Vec &);
+Vec optimize(const mjModel *, const Spec &, const std::vector<Recording> &,
+             const Settings &, const Options &);
 Vec simulate(const mjModel *, const Spec &, const Vec &,
              const std::vector<Recording> &, const Settings &);
 Error measure(const mjModel *, const Spec &, const Vec &, const Recording &,

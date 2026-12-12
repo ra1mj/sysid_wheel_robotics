@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iostream>
 #include <set>
+#include <sstream>
 
 namespace sid {
 using namespace std;
@@ -63,111 +64,119 @@ Recording onboardTrace(const string &path, const mjModel *m,
     throw runtime_error("onboard mode needs scalar joints with a known base");
   onboard::Log raw(path);
   auto axes = mapping(m, cfg.iqMap);
-  vector<string> names;
-  set<int> driven;
-  bool inferSpeed = false, assumeActivation = false;
+  // Resolve column names once per log, not once per sample.
+  Recording t{path, {}, 1};
+  size_t v = 1 + m->nq, u = v + m->nv, act = u + m->nu, base = act + m->na;
+  t.rows.assign(raw.rows.size(),
+                Vec(base + (cfg.power ? extraColumns(m) : 0), NAN));
+  auto copyColumn = [&](const string &key, size_t dst, bool required = true) {
+    if (!required && !raw.has(key))
+      return;
+    if (!raw.has(key))
+      throw runtime_error(
+          path + ": missing " + key +
+          " (use --from-rest only for omitted initial speeds/filter states)");
+    auto src = raw.columns.at(key);
+    for (size_t i = 0; i < t.rows.size(); i++) {
+      double value = raw.rows[i][src];
+      if (required && !isfinite(value))
+        throw runtime_error(path + ":" + to_string(i + 2) + ": missing " + key);
+      t.rows[i][dst] = value;
+    }
+  };
+  copyColumn("time", 0);
+  bool inferred = false;
   for (int j = 0; j < m->njnt; j++) {
-    names.push_back(object(m, mjOBJ_JOINT, j));
-    inferSpeed |= !raw.has("v:" + names.back());
+    auto name = object(m, mjOBJ_JOINT, j);
+    copyColumn("q:" + name, 1 + j);
+    if (raw.has("v:" + name) || !cfg.fromRest)
+      copyColumn("v:" + name, v + j);
+    else {
+      inferred = true;
+      t.rows[0][v + j] = 0;
+      for (size_t i = 1; i < t.rows.size(); i++) {
+        auto &r = t.rows[i];
+        auto &prev = t.rows[i - 1];
+        r[v + j] = (r[1 + j] - prev[1 + j]) / (r[0] - prev[0]);
+      }
+    }
   }
+  set<int> driven;
+  if (cfg.power)
+    t.currents.assign(raw.rows.size(), Vec(m->nu, NAN));
   for (int k = 0; k < m->nu; k++) {
-    if (!driven.insert(axes[k].joint).second)
+    auto &a = axes[k];
+    if (!driven.insert(a.joint).second)
       throw runtime_error(
           "one actuator per driven joint required in onboard mode");
+    copyColumn((a.kt ? "iq:" : "u:") + a.name, u + k);
+    if (a.kt)
+      for (size_t i = 0; i < t.rows.size(); i++) {
+        double factor =
+            a.beta ? 1 + a.beta * (raw.at(i, "temp:" + a.name) - 25) : 1;
+        auto &torque = t.rows[i][u + k];
+        torque *= a.kt * factor;
+        if (!(factor > 0) || !isfinite(torque) ||
+            (m->actuator_ctrllimited[k] &&
+             (torque < m->actuator_ctrlrange[2 * k] ||
+              torque > m->actuator_ctrlrange[2 * k + 1])))
+          throw runtime_error("invalid or clipped current-derived torque for " +
+                              a.name);
+      }
     if (m->actuator_actnum[k]) {
       auto dyn = m->actuator_dyntype[k];
       if (m->actuator_actnum[k] != 1 ||
           (dyn != mjDYN_FILTER && dyn != mjDYN_FILTEREXACT))
         throw runtime_error("unsupported activation state for onboard mode");
-      assumeActivation |= !raw.has("act:" + axes[k].name);
-    }
-  }
-  if ((inferSpeed || assumeActivation) && !cfg.fromRest)
-    throw runtime_error(path + ": use --from-rest for initially stationary "
-                               "recordings or supply v: and act: channels");
-  if (inferSpeed)
-    cerr << path
-         << ": missing rates start at zero and use backward encoder "
-            "differences thereafter\n";
-  if (assumeActivation)
-    cerr << path
-         << ": omitted actuator filters start at zero and continue across "
-            "windows\n";
-  Recording t{path, {}, 1};
-  auto base = 1 + m->nq + m->nv + m->nu + m->na;
-  size_t defaults = 0;
-  for (size_t i = 0; i < raw.rows.size(); i++) {
-    Vec row(base + (cfg.power ? extraColumns(m) : 0), NAN);
-    row[0] = raw.at(i, "time");
-    double dt = i ? row[0] - t.rows.back()[0] : 0;
-    if (i == 1 && dt / m->opt.timestep < 10001)
-      t.substeps = int(round(dt / m->opt.timestep));
-    if (i && (t.substeps < 1 || abs(dt - t.substeps * m->opt.timestep) >
-                                    .01 * t.substeps * m->opt.timestep))
-      throw runtime_error(
-          path +
-          ": need uniform samples at an integer multiple of simulation step");
-    auto q = row.data() + 1, v = q + m->nq, u = v + m->nv, act = u + m->nu;
-    for (int j = 0; j < m->njnt; j++) {
-      q[j] = raw.at(i, "q:" + names[j]);
-      string key = "v:" + names[j];
-      v[j] = raw.has(key) ? raw.at(i, key)
-                          : (i ? (q[j] - t.rows.back()[1 + j]) / dt : 0.);
-    }
-    for (int k = 0; k < m->nu; k++) {
-      auto &a = axes[k];
-      if (a.kt) {
-        double factor =
-            a.beta ? 1 + a.beta * (raw.at(i, "temp:" + a.name) - 25) : 1;
-        u[k] = raw.at(i, "iq:" + a.name) * a.kt * factor;
-        if (!(factor > 0) || !isfinite(u[k]) ||
-            (m->actuator_ctrllimited[k] &&
-             (u[k] < m->actuator_ctrlrange[2 * k] ||
-              u[k] > m->actuator_ctrlrange[2 * k + 1])))
-          throw runtime_error("invalid or clipped current-derived torque for " +
-                              a.name);
-      } else
-        u[k] = raw.at(i, "u:" + a.name);
-      if (m->actuator_actadr[k] >= 0) {
-        auto key = "act:" + a.name;
-        act[m->actuator_actadr[k]] =
-            raw.has(key) ? raw.at(i, key) : (i ? NAN : 0.);
+      auto slot = act + m->actuator_actadr[k];
+      if (raw.has("act:" + a.name) || !cfg.fromRest)
+        copyColumn("act:" + a.name, slot);
+      else {
+        inferred = true;
+        t.rows[0][slot] = 0;
       }
     }
     if (cfg.power) {
-      auto x = act + m->na;
-      auto fill = [&](const string &key, double fallback) {
-        auto value = raw.get(i, key);
-        if (!isfinite(value) && isfinite(fallback)) {
-          defaults++;
-          return fallback;
-        }
-        return value;
-      };
-      x[0] = fill("ambient_C", cfg.cold);
-      x[1] = fill("soc", i ? NAN : cfg.soc);
-      x[2] = fill("pack_C", i ? NAN : cfg.cold);
-      x[3] = fill("polarization_V",
-                  !i && (isfinite(cfg.cold) || cfg.power->pack.rp == 0) ? 0.
-                                                                        : NAN);
-      Vec current(m->nu);
-      for (int k = 0; k < m->nu; k++) {
-        x[4 + k] = fill("winding:" + axes[k].name, i ? NAN : cfg.cold);
-        x[4 + m->nu + k] = fill("case:" + axes[k].name, i ? NAN : cfg.cold);
-        current[k] = raw.get(i, "iq:" + axes[k].name);
-      }
-      x[4 + 2 * m->nu] = raw.get(i, "bus_V");
-      x[5 + 2 * m->nu] = raw.get(i, "bus_A");
-      validatePowerSample(row, m, *cfg.power, !i,
-                          path + ":" + to_string(i + 2));
-      t.currents.push_back(std::move(current));
+      copyColumn("winding:" + a.name, base + 4 + k, false);
+      copyColumn("case:" + a.name, base + 4 + m->nu + k, false);
+      auto col = raw.columns.find("iq:" + a.name);
+      if (col != raw.columns.end())
+        for (size_t i = 0; i < t.rows.size(); i++)
+          t.currents[i][k] = raw.rows[i][col->second];
     }
-    t.rows.push_back(std::move(row));
   }
-  if (defaults)
+  if (inferred)
     cerr << path
-         << ": initial/ambient defaults used. Inferred temperatures are "
-            "predictions, not measurements.\n";
+         << ": omitted speeds and filters start at rest, rates use backward "
+            "differences\n";
+  if (cfg.power) {
+    copyColumn("ambient_C", base, false);
+    copyColumn("soc", base + 1, false);
+    copyColumn("pack_C", base + 2, false);
+    copyColumn("polarization_V", base + 3, false);
+    copyColumn("bus_V", base + 4 + 2 * m->nu, false);
+    copyColumn("bus_A", base + 5 + 2 * m->nu, false);
+    bool defaults = false;
+    auto fill = [&](double &v, double fallback) {
+      if (!isfinite(v) && isfinite(fallback)) {
+        v = fallback;
+        defaults = true;
+      }
+    };
+    for (auto &r : t.rows)
+      fill(r[base], cfg.cold);
+    auto x = t.rows.front().data() + base;
+    fill(x[1], cfg.soc);
+    fill(x[2], cfg.cold);
+    if (isfinite(cfg.cold) || cfg.power->pack.rp == 0)
+      fill(x[3], 0);
+    for (int i = 0; i < 2 * m->nu; i++)
+      fill(x[4 + i], cfg.cold);
+    if (defaults)
+      cerr << path
+           << ": initial/ambient defaults used; inferred temperatures are "
+              "predictions\n";
+  }
   return t;
 }
 } // namespace sid

@@ -1,4 +1,4 @@
-#include "imu.hpp"
+#include "csv.hpp"
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -32,19 +32,17 @@ int main(int argc, char **argv) try {
   if (argc < 4)
     throw runtime_error(help);
   string cmd = argv[1];
-  if (cmd == "bias" && argc == 4) {
+  if (argc == 4) {
+    if (cmd != "bias" && cmd != "detect")
+      throw runtime_error(help);
     protect(argv[3], {argv[2]});
-    auto p = biasOnly(load(argv[2]));
-    save(p, argv[3]);
+    auto log = load(argv[2]);
+    if (cmd == "bias")
+      save(biasOnly(log), argv[3]);
+    else
+      detect(log, argv[3]);
     return 0;
   }
-  if (cmd == "detect" && argc == 4) {
-    protect(argv[3], {argv[2]});
-    detect(load(argv[2]), argv[3]);
-    return 0;
-  }
-  if (argc < 5)
-    throw runtime_error(help);
   if (cmd == "self" && argc == 5) {
     protect(argv[4], {argv[2], argv[3]});
     if (filesystem::equivalent(argv[2], argv[3]))
@@ -54,20 +52,16 @@ int main(int argc, char **argv) try {
     save(profile, argv[4]);
     return 0;
   }
-  if (cmd == "apply" && argc == 5) {
-    protect(argv[4], {argv[2], argv[3]});
+  cout.precision(12);
+  if (argc == 5 && (cmd == "apply" || cmd == "transitions")) {
     auto log = load(argv[3]);
-    imu::apply(loadProfile(argv[2]), log);
-    exportLog(log, argv[4]);
-    return 0;
-  }
-  if (cmd == "transitions" && argc == 5) {
-    auto log = load(argv[3]);
-    auto refs = segments(log, argv[4]);
-    auto corrected = log;
-    imu::apply(loadProfile(argv[2]), corrected);
-    cout.precision(12);
-    transitions(log, corrected, refs);
+    auto profile = loadProfile(argv[2]);
+    if (cmd == "apply") {
+      protect(argv[4], {argv[2], argv[3]});
+      imu::apply(profile, log);
+      exportLog(log, argv[4]);
+    } else
+      transitions(log, profile, segments(log, argv[4]));
     return 0;
   }
   if (cmd != "fit" && cmd != "evaluate")
@@ -84,10 +78,8 @@ int main(int argc, char **argv) try {
     else if (flag == "--g-sensitivity" && fitMode)
       coupling = true;
     else if (flag == "--gravity" && i + 1 < argc) {
-      size_t pos;
-      string value = argv[++i];
-      g = stod(value, &pos);
-      if (pos != value.size() || !isfinite(g) || g <= 0)
+      g = csv::number(argv[++i]);
+      if (g <= 0)
         throw runtime_error("invalid gravity");
     } else
       throw runtime_error(help);
@@ -113,7 +105,6 @@ int main(int argc, char **argv) try {
     save(p, argv[4]);
     cerr << "training residuals only, evaluate on separate data\n";
   }
-  cout.precision(12);
   evaluate(before, after);
   return 0;
 } catch (const exception &e) {

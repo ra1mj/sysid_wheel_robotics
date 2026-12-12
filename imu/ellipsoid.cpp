@@ -1,5 +1,6 @@
 // Static accelerometer calibration using gravity magnitude, without pose
 // labels.
+#include "csv.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,69 +8,20 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
+using imu::median;
+using imu::norm;
+using imu::V;
 using std::runtime_error;
 using std::string;
-using V = std::array<double, 3>;
 // Bias in g, followed by the six independent entries of a symmetric map.
 using P = std::array<double, 9>;
 using H = std::array<P, 9>;
-const string sample_header = "time,ax,ay,az,gx,gy,gz";
 const string calibration_header = "gravity,bx,by,bz,cxx,cyy,czz,cxy,cxz,cyz";
-struct Log {
-  string header;
-  std::vector<std::vector<double>> rows;
-};
-double scalar(const string &text) {
-  std::istringstream in(text);
-  double x;
-  string extra;
-  if (!(in >> x) || in >> extra || !std::isfinite(x))
-    throw runtime_error("expected finite number");
-  return x;
-}
-Log read(const string &path, bool params = false) {
-  std::ifstream in(path);
-  Log log;
-  if (!std::getline(in, log.header))
-    throw runtime_error("unreadable CSV " + path);
-  if (!log.header.empty() && log.header.back() == '\r')
-    log.header.pop_back();
-  const bool temp = log.header == sample_header + ",temperature";
-  if (params ? log.header != calibration_header
-             : !temp && log.header != sample_header)
-    throw runtime_error("unexpected CSV header: " + path);
-  const int count = params ? 10 : (temp ? 8 : 7);
-  for (string line; std::getline(in, line);) {
-    try {
-      std::vector<double> row(count);
-      std::istringstream inrow(line);
-      for (double &x : row) {
-        string text;
-        if (!std::getline(inrow, text, ','))
-          throw runtime_error("missing column");
-        x = scalar(text);
-      }
-      if (!inrow.eof())
-        throw runtime_error("extra column");
-      if (!params && !log.rows.empty() && row[0] <= log.rows.back()[0])
-        throw runtime_error("timestamps must increase");
-      log.rows.push_back(std::move(row));
-    } catch (const runtime_error &e) {
-      throw runtime_error(path + ":" + std::to_string(log.rows.size() + 2) +
-                          ": " + e.what());
-    }
-  }
-  if (in.bad() || log.rows.empty() || (params && log.rows.size() != 1))
-    throw runtime_error("invalid row count: " + path);
-  return log;
-}
-double norm(V v) { return std::hypot(v[0], v[1], v[2]); }
 double gravity(double g) {
   if (g < 1. || g > 30.)
     throw runtime_error("gravity must be in [1,30] m/s^2");
@@ -95,24 +47,21 @@ bool admissible(const P &p) {
 }
 
 using Samples = std::vector<V>;
-Samples static_means(const Log &log, double g) {
+Samples static_means(const string &path, double g) {
   Samples result;
-  for (const auto &row : log.rows) {
-    V x{row[1] / g, row[2] / g, row[3] / g};
-    if (norm(x) < .25 || norm(x) > 2 || norm({row[4], row[5], row[6]}) > .15)
+  imu::readSamples(path, [&](const imu::Sample &row) {
+    V x = row.a;
+    for (double &v : x)
+      v /= g;
+    if (norm(x) < .25 || norm(x) > 2 || norm(row.w) > .15)
       throw runtime_error(
           "expected static means in SI units, check sample at t=" +
-          std::to_string(row[0]));
+          std::to_string(row.time));
     result.push_back(x);
-  }
+  });
   return result;
 }
 
-double median(std::vector<double> v) {
-  auto mid = v.begin() + v.size() / 2;
-  std::nth_element(v.begin(), mid, v.end());
-  return *mid;
-}
 double scale(const Samples &x, const P &p) {
   std::vector<double> errors;
   for (auto v : x)
@@ -255,39 +204,37 @@ void report(const string &label, const Samples &data, const P &p, double g) {
             << std::sqrt(after / data.size()) << ',' << median(errors) << '\n';
 }
 void save(const string &path, const P &p, double g) {
-  std::ofstream f(path);
-  f.exceptions(std::ios::failbit | std::ios::badbit);
-  f << std::setprecision(17) << calibration_header << '\n' << g;
+  auto f = imu::output(path);
+  f << calibration_header << '\n' << g;
   for (int i = 0; i < 9; i++)
     f << ',' << p[i] * (i < 3 ? g : 1.);
   f << '\n';
   f.close();
 }
-void apply_calibration(const Log &params, const Log &input,
-                       const string &path) {
-  const auto &row = params.rows.front();
-  double g = gravity(row[0]);
+void apply_calibration(const string &path, imu::Log &input) {
+  std::ifstream in(path);
+  if (imu::line(in) != calibration_header)
+    throw runtime_error("invalid calibration header");
+  auto text = imu::line(in);
+  imu::Row row{text};
+  double g = gravity(row.number());
   P p{};
-  for (int i = 0; i < 9; i++)
-    p[i] = row[i + 1] / (i < 3 ? g : 1.);
+  for (int i = 0; i < 9; ++i)
+    p[i] = row.number() / (i < 3 ? g : 1.);
+  row.finish();
+  if (in.peek() != std::char_traits<char>::eof() || in.bad())
+    throw runtime_error("expected a single calibration row");
   if (!admissible(p))
     throw runtime_error(
         "invalid bias or non-positive/ill-conditioned correction");
-  std::ofstream f(path);
-  f.exceptions(std::ios::failbit | std::ios::badbit);
-  f << std::setprecision(17) << input.header << '\n';
-  for (auto &r : input.rows) {
-    auto x = correct(p, {r[1] / g, r[2] / g, r[3] / g});
+  for (auto &sample : input.rows) {
+    auto &x = sample.a;
+    x = correct(p, {x[0] / g, x[1] / g, x[2] / g});
     if (!std::isfinite(norm(x) * g))
       throw runtime_error("non-finite corrected acceleration");
-    f << r[0];
-    for (double v : x)
-      f << ',' << g * v;
-    for (size_t j = 4; j < r.size(); j++)
-      f << ',' << r[j];
-    f << '\n';
+    for (auto &v : x)
+      v *= g;
   }
-  f.close();
 }
 } // namespace
 
@@ -297,9 +244,8 @@ int main(int argc, char **argv) try {
        std::filesystem::equivalent(argv[3], argv[4])))
     throw runtime_error("output would overwrite input");
   if ((argc == 5 || argc == 6) && string(argv[1]) == "fit") {
-    double g = argc == 6 ? gravity(scalar(argv[5])) : 9.80665;
-    auto train = static_means(read(argv[2]), g),
-         test = static_means(read(argv[3]), g);
+    double g = argc == 6 ? gravity(csv::number(argv[5])) : 9.80665;
+    auto train = static_means(argv[2], g), test = static_means(argv[3], g);
     if (std::filesystem::equivalent(argv[2], argv[3]))
       throw runtime_error("provide separate train and test files");
     auto p = fit(train);
@@ -310,7 +256,9 @@ int main(int argc, char **argv) try {
     report("train", train, p, g);
     report("test", test, p, g);
   } else if (argc == 5 && string(argv[1]) == "apply") {
-    apply_calibration(read(argv[2], true), read(argv[3]), argv[4]);
+    auto log = imu::load(argv[3]);
+    apply_calibration(argv[2], log);
+    imu::exportLog(log, argv[4]);
   } else
     throw runtime_error("usage: imu_ellipsoid fit train.csv test.csv "
                         "calibration.csv [gravity_m_s2]\n       imu_ellipsoid "

@@ -1,4 +1,6 @@
 // Independent thermal transfer functions for instrumented robot channels.
+#include "../common/csv.hpp"
+#include "../common/qr.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -50,13 +52,7 @@ struct Model {
   double correct(double raw, double temp) const;
 };
 
-double number(const string &s) {
-  size_t n;
-  double v = stod(s, &n);
-  if (n != s.size() || !isfinite(v))
-    throw runtime_error("expected finite number");
-  return v;
-}
+using csv::number;
 vector<string> split(const string &line, char delimiter = ',') {
   if (line.empty() || line.back() == delimiter)
     throw runtime_error("missing field");
@@ -209,6 +205,7 @@ struct ThermalState {
 vector<double> temperatures(const Log &data, double lag) {
   ThermalState state;
   vector<double> out;
+  out.reserve(data.size());
   for (auto &s : data)
     out.push_back(state.update(s.t, s.temp, lag));
   return out;
@@ -216,46 +213,22 @@ vector<double> temperatures(const Log &data, double lag) {
 
 // Givens QR on centered/scaled predictors. The final column is the raw
 // response. Reject nearly dependent predictors instead of adding priors.
-using Row = array<double, 10>;
-Row solve(const vector<Row> &rows, int n, const vector<double> &weights) {
-  array<Row, 9> r{};
-  for (size_t i = 0; i < rows.size(); i++) {
-    auto v = rows[i];
-    for (int j = 0; j <= n; j++)
-      v[j] *= weights[i];
-    for (int j = 0; j < n; j++) {
-      if (v[j] == 0)
-        continue;
-      double norm = hypot(v[j], r[j][j]);
-      double c = r[j][j] / norm, s = v[j] / norm;
-      for (int k = j; k <= n; k++) {
-        double old = r[j][k];
-        r[j][k] = c * old + s * v[k];
-        v[k] = -s * old + c * v[k];
-      }
-    }
-  }
-  Row beta{};
-  for (int j = n - 1; j >= 0; j--) {
-    if (!(r[j][j] > 1e-4 * sqrt(double(rows.size()))))
-      throw runtime_error(
-          "insufficient independent temperature and reference excitation");
-    double y = r[j][n];
-    for (int k = j + 1; k < n; k++)
-      y -= r[j][k] * beta[k];
-    beta[j] = y / r[j][j];
-  }
-  return beta;
-}
+using Row = lsq::QR<9>::Row;
 Row regression(const vector<Row> &rows, int n) {
   vector<double> weights(rows.size(), 1.), resid(rows.size());
   Row beta{};
   for (int step = 0; step < 20; step++) {
-    beta = solve(rows, n, weights);
+    lsq::QR<9> qr(n);
+    for (size_t i = 0; i < rows.size(); i++)
+      qr.add(rows[i], weights[i]);
+    beta = qr.solve(
+        0., 1e-4 * sqrt(double(rows.size())),
+        runtime_error(
+            "insufficient independent temperature and reference excitation"));
     for (size_t i = 0; i < rows.size(); i++) {
       auto &r = rows[i];
       resid[i] =
-          abs(inner_product(r.begin(), r.begin() + n, beta.begin(), -r[n]));
+          abs(inner_product(r.begin(), r.begin() + n, beta.begin(), -r.back()));
     }
     auto sorted = resid;
     auto mid = sorted.begin() + sorted.size() / 2;
@@ -301,6 +274,7 @@ Model estimate(const Log &data, const vector<double> &temps, double lag,
                                                     : 2) *
                               width;
   vector<Row> rows;
+  rows.reserve(data.size());
   for (size_t i = 0; i < data.size(); i++)
     if (fold(i, data.size()) != omit) {
       const auto &s = data[i];
@@ -317,7 +291,7 @@ Model estimate(const Log &data, const vector<double> &temps, double lag,
           r[k + 2 * width] = f * cos(x);
         f *= dt;
       }
-      r[n] = m.kind != "scalar" ? diff(s.raw, s) : s.raw;
+      r.back() = m.kind != "scalar" ? diff(s.raw, s) : s.raw;
       rows.push_back(r);
     }
   auto fit = regression(rows, n);

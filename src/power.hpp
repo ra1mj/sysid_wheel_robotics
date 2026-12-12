@@ -47,14 +47,12 @@ struct Energy {
   double endSoc = 0, endBatteryT = 0;
   bool extrapolated = false;
 };
-struct PowerStep {
-  double voltage = 0, current = 0;
-};
 class Bus {
   struct Axis {
     double gear, gain, bias[3], damping, friction;
     double winding, housing, k, r, speed, request, maxCurrent, current;
   };
+  Vec points;
   Power cfg;
   std::vector<Axis> axes;
   double soc = 0, temperature = 0, vp = 0;
@@ -63,10 +61,10 @@ class Bus {
 public:
   Bus(Power, mjModel *);
   void reset(const double *);
-  double axisCurrent(size_t j) const { return axes.at(j).current; }
-  bool step(mjModel *, mjData *, const double *, PowerStep *, Energy *,
-            std::ostream *);
+  bool step(mjModel *, mjData *, double, Energy *, std::ostream *);
   void header(std::ostream &) const;
-  void temperatures(const double *, Vec *, Energy *, double) const;
+  double voltage = 0, current = 0;
+  void observe(const double *, Vec *, Energy *, const Settings &,
+               const Vec *iq = nullptr, double interval = 0) const;
 };
 } // namespace sid

@@ -20,11 +20,6 @@ constexpr V identity = {1, 1, 1};
 double dot(const V &a, const V &b) {
   return std::inner_product(a.begin(), a.end(), b.begin(), 0.);
 }
-double median(std::vector<double> values) {
-  auto m = values.begin() + values.size() / 2;
-  std::nth_element(values.begin(), m, values.end());
-  return *m;
-}
 Poses poses(const Log &log, bool train) {
   auto &rows = log.rows;
   if (rows.size() < 2)
@@ -41,13 +36,8 @@ Poses poses(const Log &log, bool train) {
     // Crop edges so slow starts/stops contribute minimally to the rests.
     auto trim = (segment.end - segment.first) / 4;
     auto first = segment.first + trim, end = segment.end - trim;
-    Pose p{};
-    p.middle = first + (end - first) / 2;
-    for (size_t i = first; i < end; i++)
-      for (int j = 0; j < 3; j++) {
-        p.direction[j] += rows[i].a[j] / (end - first);
-        p.bias[j] += rows[i].w[j] / (end - first);
-      }
+    auto sample = average(log, first, end);
+    Pose p{sample.a, sample.w, first + (end - first) / 2};
     double magnitude = norm(p.direction);
     if (std::abs(magnitude - 9.80665) > .2)
       throw runtime_error("check accelerometer calibration and m/s^2 units");
@@ -82,10 +72,9 @@ Residual integrate(const Log &log, const Poses &data, V bias, V gains) {
       double dt = log.rows[k + 1].time - row.time;
       for (int j = 0; j < 3; j++)
         w[j] = (w[j] - bias[j]) / gains[j];
-      if (!(norm(w) * dt < .5))
+      if (!(advanceGravity(v, w, dt) < .5))
         throw runtime_error(
             "large angular step: check time, units, clipping or sample rate");
-      advanceGravity(v, w, dt);
     }
     for (int j = 0; j < 3; j++)
       v[j] -= b.direction[j];
@@ -200,6 +189,8 @@ V fitGains(const Log &log, const Poses &data, V bias) {
       V dx = step(h, b, lambda), next = gains;
       for (int j = 0; j < 3; j++)
         next[j] = std::clamp(next[j] + dx[j], .65, 1.5);
+      if (next == gains)
+        break;
       auto residual = integrate(log, data, bias, next);
       if (cost(residual) < cost(r)) {
         gains = next;

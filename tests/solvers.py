@@ -91,7 +91,7 @@ def check(exe, root):
             raise RuntimeError(f"{label}: {result.stderr}")
         with (root / label / "fit.csv").open() as f:
             report = list(csv.DictReader(f))
-        if report[0]["targets"] != "rail,rotor":
+        if config.startswith(SHARED) and report[0]["targets"] != "rail,rotor":
             raise AssertionError("wrong shared parameter export")
         params = np.array([float(r["fitted"]) for r in report])
         rows = list(csv.DictReader(result.stdout.splitlines()))
@@ -156,6 +156,21 @@ def check(exe, root):
         raise AssertionError("Huber did not reduce outlier sensitivity")
     if float(robust_rows[-1]["fitted_rmse"]) >= float(plain_rows[-1]["fitted_rmse"]):
         raise AssertionError("Huber failed to improve holdout against outliers")
+
+    # Uneven block widths, shuffled parameters, zero-width third block.
+    cfg = "armature spin 0 0.1\ndamping travel 0 2\ndamping spin 0 0.3\n"
+    flags = ["--velocity", "0.05", "--translation", "2", "--window", "42",
+             "--huber", "0.03", "--iterations", "3"]
+    fast, _, log = fit("packed", *flags, config=cfg)
+    dense, _, ref = fit("dense", "--dense", *flags, config=cfg)
+    assert "Jacobian 2/3" in log and "Jacobian 3/3" in ref
+    np.testing.assert_allclose(fast, dense, atol=1e-9)
+    # An equality couples the two axes and must force uncompressed differences.
+    (root/"nominal.xml").write_text(xml(1,1).replace("</mujoco>",
+        '<equality><joint joint1="travel" joint2="spin"/></equality></mujoco>'))
+    _, _, log = fit("coupled", *flags, config=cfg)
+    assert "Jacobian 3/3" in log
+    (root/"nominal.xml").write_text(xml(1,1))
 
     fit("static", train="b.csv", fail="no measurable sensitivity")
     fit("repeated", config=SHARED*2, fail="repeated target")

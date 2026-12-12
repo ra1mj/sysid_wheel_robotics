@@ -1,3 +1,5 @@
+#include "../../common/csv.hpp"
+#include "../../common/qr.hpp"
 #include "model.hpp"
 #include <algorithm>
 #include <array>
@@ -45,80 +47,31 @@ Trace readTrace(const string &path, bool training, bool thermal = false) {
   } else if (!t.measured && (training || header != inputs))
     throw runtime_error("expected CSV header " + inputs + ",voltage");
   for (string line; getline(f, line);) {
-    Sample s{};
-    istringstream row(line);
-    auto bad = runtime_error(path + ":" + to_string(t.rows.size() + 2) +
-                             " invalid battery telemetry");
-    char sep;
-    auto number = [&](double &x, bool first = false) {
-      if ((!first && (!(row >> sep) || sep != ',')) || !(row >> x) ||
-          !isfinite(x))
-        throw bad;
-    };
-    number(s.time, true);
-    number(s.soc);
-    number(s.temp);
-    number(s.i);
-    if (thermal)
-      number(s.ambient);
-    if (t.measured)
-      number(s.v);
-    if (s.temp <= -273.15 || (thermal && s.ambient <= -273.15))
-      throw bad;
-    if ((row >> sep) || s.soc < 0 || s.soc > 1 || (t.measured && s.v <= 0) ||
-        (!t.rows.empty() && (!(s.time > t.rows.back().time) ||
-                             !isfinite(s.time - t.rows.back().time))))
-      throw bad;
-    t.rows.push_back(s);
+    try {
+      csv::Row row{line};
+      Sample s{row.number(),
+               row.number(),
+               row.number(),
+               row.number(),
+               t.measured ? row.number() : 0,
+               thermal ? row.number() : 0};
+      row.finish();
+      if (s.temp <= -273.15 || s.ambient <= -273.15 || s.soc < 0 || s.soc > 1 ||
+          (t.measured && s.v <= 0) ||
+          (!t.rows.empty() && (!(s.time > t.rows.back().time) ||
+                               !isfinite(s.time - t.rows.back().time))))
+        throw runtime_error("invalid battery telemetry");
+      t.rows.push_back(s);
+    } catch (const runtime_error &e) {
+      throw runtime_error(path + ":" + to_string(t.rows.size() + 2) + " " +
+                          e.what());
+    }
   }
   if (f.bad() || t.rows.size() < (training ? 2 : 1))
     throw runtime_error("empty, too short or unreadable log: " + path);
   return t;
 }
 
-using Row = array<double, 8>;
-// Streaming Givens QR. For a fixed time constant the OCV, resistance,
-// and polarization terms are linear. The last column is measured voltage.
-struct Regression {
-  array<Row, 7> upper{};
-  int n;
-  double rss = 0.;
-  size_t count = 0;
-  explicit Regression(int cols) : n(cols) {}
-  void add(Row row) {
-    for (int j = 0; j < n; j++) {
-      double a = upper[j][j], b = row[j];
-      if (!b)
-        continue;
-      double h = hypot(a, b), c = a / h, s = b / h;
-      upper[j][j] = h;
-      for (int k = j + 1; k <= n; k++) {
-        double top = upper[j][k];
-        upper[j][k] = c * top + s * row[k];
-        row[k] = c * row[k] - s * top;
-      }
-    }
-    rss += row[n] * row[n];
-    ++count;
-  }
-  Row solve() const {
-    if (count <= size_t(n))
-      throw runtime_error("too few training samples");
-    Row x{};
-    for (int j = n - 1; j >= 0; j--) {
-      double b = upper[j][n], scale = 0;
-      for (int k = 0; k <= j; k++)
-        scale = hypot(scale, upper[k][j]);
-      if (!(abs(upper[j][j]) > 1e-7 * scale))
-        throw runtime_error("rank deficient: vary SOC, temperature and current "
-                            "independently or reduce model");
-      for (int k = j + 1; k < n; k++)
-        b -= upper[j][k] * x[k];
-      x[j] = b / upper[j][j];
-    }
-    return x;
-  }
-};
 struct Solution {
   Model model;
   double loss = numeric_limits<double>::infinity();
@@ -129,7 +82,9 @@ Solution solve(const vector<Trace> &train, const Options &o, double tau) {
   m.soc_max = 0;
   m.temp_min = m.temp_max = train.front().rows.front().temp;
   int n = 3 + o.thermal + o.varying * (1 + o.thermal) + o.rc;
-  Regression qr(n);
+  lsq::QR<7> qr(n);
+  double rss = 0;
+  size_t count = 0;
   for (auto &trace : train) {
     double filtered = 0;
     for (size_t j = 0; j < trace.rows.size(); j++) {
@@ -142,7 +97,7 @@ Solution solve(const vector<Trace> &train, const Options &o, double tau) {
         auto &prev = trace.rows[j - 1];
         filtered += -expm1(-(x.time - prev.time) / tau) * (prev.i - filtered);
       }
-      Row r{};
+      lsq::QR<7>::Row r{};
       int k = 0;
       r[k++] = 1;
       r[k++] = x.soc - .5;
@@ -156,11 +111,18 @@ Solution solve(const vector<Trace> &train, const Options &o, double tau) {
       }
       if (o.rc)
         r[k++] = -filtered;
-      r[k] = x.v;
-      qr.add(r);
+      r.back() = x.v;
+      auto residual = qr.add(r);
+      rss += residual * residual;
+      count++;
     }
   }
-  auto beta = qr.solve();
+  if (count <= size_t(n))
+    throw runtime_error("too few training samples");
+  auto beta =
+      qr.solve(1e-7, 0.,
+               runtime_error("rank deficient: vary SOC, temperature and "
+                             "current independently or reduce model"));
   int k = 0;
   m.ocv = beta[k++];
   m.ocv_soc = beta[k++];
@@ -179,7 +141,7 @@ Solution solve(const vector<Trace> &train, const Options &o, double tau) {
       throw runtime_error("no positive RC contribution; try without --rc");
   }
   m.validate();
-  return {m, qr.rss / qr.count};
+  return {m, rss / count};
 }
 // Minimize a scalar profile over a logarithmic time-constant grid, then
 // refine locally by golden-section search. Both electrical and thermal
@@ -381,9 +343,8 @@ void report(const Model &m, const Trace &t, const string &split, bool detail) {
   }
 }
 double positive(const string &value) {
-  size_t used;
-  double x = stod(value, &used);
-  if (used != value.size() || !isfinite(x) || x <= 0)
+  double x = csv::number(value);
+  if (x <= 0)
     throw runtime_error("expected positive number");
   return x;
 }

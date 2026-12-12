@@ -1,5 +1,8 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <deque>
 #include <string>
 #include <vector>
 namespace imu {
@@ -10,7 +13,7 @@ struct Sample {
   V a{}, w{};
 };
 struct Log {
-  std::vector<Sample> rows;
+  std::deque<Sample> rows;
   bool temperature = false;
 };
 struct Rest {
@@ -33,20 +36,25 @@ struct Profile {
   double reference = 0, low = 0, high = 0;
   bool thermal = false;
 };
-double norm(const V &);
-Log load(const std::string &);
+inline double norm(const V &v) { return std::hypot(v[0], v[1], v[2]); }
+inline double median(std::vector<double> &values) {
+  auto mid = values.begin() + values.size() / 2;
+  std::nth_element(values.begin(), mid, values.end());
+  return *mid;
+}
+Sample average(const Log &, size_t first, size_t end);
+bool stationary(const Log &, size_t first, size_t end, const Sample &);
 std::vector<Segment> segments(const Log &, const std::string &,
                               bool checkMotion = true);
 void save(const Profile &, const std::string &);
 Profile loadProfile(const std::string &);
-void exportLog(const Log &, const std::string &);
 Profile fit(const std::vector<Segment> &, bool, bool, bool);
 Profile biasOnly(const Log &);
 void apply(const Profile &, Log &);
 std::vector<Rest> rests(const Log &);
-void advanceGravity(V &, const V &, double);
+double advanceGravity(V &, const V &, double);
 Profile selfCalibration(const Log &, const Log &);
 void detect(const Log &, const std::string &);
-void transitions(const Log &, const Log &, const std::vector<Segment> &);
+void transitions(Log &, const Profile &, const std::vector<Segment> &);
 void evaluate(const std::vector<Segment> &, const std::vector<Segment> &);
 } // namespace imu

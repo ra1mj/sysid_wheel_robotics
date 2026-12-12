@@ -1,4 +1,5 @@
 // Differential-drive yaw calibration with only onboard encoder and gyro data.
+#include "../../common/csv.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,7 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,14 +39,7 @@ gyro rad/s (CCW positive). Use ? for missing wheel pair or missing gyro.
 Positive lag means the gyro reports a motion later than the encoders.
 Without --track or --straight, only dimensionless geometry is observable.)";
 
-double number(const std::string &word) {
-  std::istringstream s(word);
-  double x;
-  char extra;
-  if (!(s >> x) || s >> extra || !std::isfinite(x))
-    throw runtime_error("expected finite number");
-  return x;
-}
+using csv::number;
 Options options(int argc, char **argv) {
   Options o;
   bool anchor = false, timing = false;
@@ -121,32 +114,29 @@ Data read(const char *path, const Options &o, bool train) {
   while (std::getline(f, line)) {
     ++n;
     try {
-      if (!line.empty() && line.back() == '\r')
-        line.pop_back();
-      std::istringstream row(line);
-      std::array<std::string, 4> fields;
-      for (auto &word : fields)
-        if (!std::getline(row, word, ','))
-          throw runtime_error("short row");
-      bool wheel = fields[1] != "?", imu = fields[3] != "?";
-      if (!row.eof() || wheel != (fields[2] != "?") || (!wheel && !imu))
+      csv::Row row{line};
+      double time = row.number(), left = row.number(true),
+             right = row.number(true), gz = row.number(true);
+      row.finish();
+      bool wheel = std::isfinite(left), imu = std::isfinite(gz);
+      if (wheel != std::isfinite(right) || (!wheel && !imu))
         throw runtime_error("need wheel pair and/or gyro");
       if (n == 2)
-        t0 = number(fields[0]);
-      double time = number(fields[0]) - t0;
+        t0 = time;
+      time -= t0;
       if (!std::isfinite(time) || time < last)
         throw runtime_error("timestamps must be sorted");
       last = time;
       if (wheel) {
         if (!data.wheels.empty())
           ed.push_back(time - data.wheels.back().t);
-        data.wheels.push_back({time, number(fields[1]), number(fields[2])});
+        data.wheels.push_back({time, left, right});
       }
       if (imu) {
         if (!gyroTime.empty())
           gd.push_back(time - gyroTime.back());
         gyroTime.push_back(time);
-        gyro.push_back(number(fields[3]));
+        gyro.push_back(gz);
       }
     } catch (const runtime_error &e) {
       throw runtime_error(std::string(path) + ":" + std::to_string(n) + ": " +
@@ -194,6 +184,7 @@ struct Equation {
 using Equations = std::vector<Equation>;
 Equations equations(const Data &data, double lag) {
   Equations rows;
+  rows.reserve(data.intervals.size());
   Encoder current = interpolate(data, data.intervals.front().start - lag);
   for (auto &w : data.intervals) {
     auto next = interpolate(data, w.end - lag);

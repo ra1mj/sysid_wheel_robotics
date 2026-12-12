@@ -10,7 +10,7 @@ namespace sid {
 // The caller supplies every interior change of saturation or power direction.
 // Piecewise intervals need not be monotonic, especially during regeneration.
 template <class F>
-double highRoot(double low, double high, std::vector<double> points,
+double highRoot(double low, double high, std::vector<double> &&points,
                 F balance) {
   constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
   constexpr double eps = 64 * std::numeric_limits<double>::epsilon();

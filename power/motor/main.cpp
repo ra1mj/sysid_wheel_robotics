@@ -1,5 +1,7 @@
 // Offline equivalent-DC motor identification. No bus current or battery
 // voltage is substituted for motor-side current or winding voltage here.
+#include "../../common/csv.hpp"
+#include "../../common/qr.hpp"
 #include "model.hpp"
 #include <algorithm>
 #include <array>
@@ -39,79 +41,40 @@ Log read_log(const string &path) {
     throw runtime_error(usage);
 
   while (getline(in, line)) {
-    istringstream row(line);
-    auto error = runtime_error(path + ":" + to_string(log.samples.size() + 2) +
-                               " invalid sample, check units and timestamps");
-    auto number = [&](bool first = false) {
-      char comma;
-      double x;
-      if ((!first && (!(row >> comma) || comma != ',')) || !(row >> x) ||
-          !isfinite(x))
-        throw error;
-      return x;
-    };
-    Sample x{number(true),
-             number(),
-             number(),
-             number(),
-             number(),
-             number(),
-             log.torque ? number() : 0};
-    char trailing;
-    if (row >> trailing || x.temperature <= -273.15 || x.ambient <= -273.15 ||
-        (!log.samples.empty() && !(x.time > log.samples.back().time)))
-      throw error;
-    log.low = min(log.low, x.temperature);
-    log.high = max(log.high, x.temperature);
-    log.samples.push_back(x);
+    try {
+      csv::Row row{line};
+      Sample x{row.number(),
+               row.number(),
+               row.number(),
+               row.number(),
+               row.number(),
+               row.number(),
+               log.torque ? row.number() : 0};
+      row.finish();
+      if (x.temperature <= -273.15 || x.ambient <= -273.15 ||
+          (!log.samples.empty() && !(x.time > log.samples.back().time)))
+        throw runtime_error("invalid sample, check units and timestamps");
+      log.low = min(log.low, x.temperature);
+      log.high = max(log.high, x.temperature);
+      log.samples.push_back(x);
+    } catch (const runtime_error &e) {
+      throw runtime_error(path + ":" + to_string(log.samples.size() + 2) + " " +
+                          e.what());
+    }
   }
   if (in.bad() || log.samples.size() < 2)
     throw runtime_error(path + ": need at least two samples");
   return log;
 }
 
-using Vec = array<double, 4>;
-
-// Streaming Givens rotations for the 2- and 4-column regressions. Check
-// scale-free independence before damping or conversion to physical units.
-struct QR {
-  int n;
-  array<Vec, 4> r{};
-  Vec rhs{};
-  explicit QR(int n) : n(n) {}
-  void add(Vec x, double y) {
-    for (int i = 0; i < n; ++i) {
-      if (x[i] == 0)
-        continue;
-      const double h = hypot(r[i][i], x[i]), c = r[i][i] / h, s = x[i] / h;
-      auto rotate = [&](double &u, double &v) {
-        const double tmp = c * u + s * v;
-        v = c * v - s * u;
-        u = tmp;
-      };
-      for (int j = i; j < n; ++j)
-        rotate(r[i][j], x[j]);
-      rotate(rhs[i], y);
-    }
-  }
-  Vec solve(const string &stage) const {
-    Vec x{};
-    for (int i = n - 1; i >= 0; --i) {
-      double length = 0;
-      for (int j = 0; j <= i; ++j)
-        length = hypot(length, r[j][i]);
-      if (!(r[i][i] > 1e-6 * length))
-        throw runtime_error(stage + ": insufficient independent excitation");
-      x[i] = rhs[i];
-      for (int j = i + 1; j < n; ++j)
-        x[i] -= r[i][j] * x[j];
-      x[i] /= r[i][i];
-      if (!isfinite(x[i]))
-        throw runtime_error(stage + ": nonfinite coefficient");
-    }
-    return x;
-  }
-};
+using QR = lsq::QR<4>;
+auto solve(const QR &qr, const string &stage) {
+  return qr.solve(
+      1e-6, 0.,
+      runtime_error(
+          stage +
+          ": insufficient independent excitation or nonfinite solution"));
+}
 
 // Fit U = I R(T) + K(T) omega and, when observed, tau_em = I K(T).
 // RMS weighting gives the voltage and torque channels comparable scales.
@@ -127,13 +90,13 @@ Model electrical(const Log &log, bool thermal) {
   for (const auto &s : log.samples) {
     const double t = s.temperature - 25;
     auto equation = [&](double i, double w, double y, double scale) {
-      qr.add({i / scale, w / scale, i * t / scale, w * t / scale}, y / scale);
+      qr.add({i / scale, w / scale, i * t / scale, w * t / scale, y / scale});
     };
     equation(s.current, s.omega, s.voltage, u_norm);
     if (log.torque)
       equation(0, s.current, s.torque, tau_norm);
   }
-  auto b = qr.solve("electrical model");
+  auto b = solve(qr, "electrical model");
   if (!(b[0] > 0 && b[1] > 0))
     throw runtime_error("nonpositive motor resistance or K at 25 C");
   Model m{b[0], b[2] / b[0], b[1], b[3] / b[1], 1, 1};
@@ -156,9 +119,9 @@ void initialize_heat(const Trace &s, Model &m) {
     const double avg_t = .5 * (s[i + 1].temperature + s[i].temperature);
     excess += dt * (avg_t - s[i].ambient);
     loss += dt * s[i].current * s[i].current * m.resistance(avg_t);
-    qr.add({s[i + 1].temperature - s.front().temperature, excess}, loss);
+    qr.add({s[i + 1].temperature - s.front().temperature, excess, 0, 0, loss});
   }
-  auto x = qr.solve("heat balance");
+  auto x = solve(qr, "heat balance");
   m.capacity = x[0];
   m.cooling = x[1];
   m.validate();
@@ -200,8 +163,9 @@ void refine_heat(const Trace &s, Model &m) {
       throw runtime_error("unstable thermal trajectory");
     QR qr(2);
     for (size_t i = 1; i < s.size(); ++i)
-      qr.add({(tc[i] - t[i]) / d, (th[i] - t[i]) / d}, s[i].temperature - t[i]);
-    auto dx = qr.solve("thermal sensitivities");
+      qr.add({(tc[i] - t[i]) / d, (th[i] - t[i]) / d, 0, 0,
+              s[i].temperature - t[i]});
+    auto dx = solve(qr, "thermal sensitivities");
     bool accepted = false;
     for (double step = 1; step >= 1e-5; step *= .5) {
       auto next = m;

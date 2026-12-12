@@ -1,8 +1,8 @@
+#include "../common/csv.hpp"
 #include "power.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 
 namespace sid {
@@ -13,37 +13,35 @@ bool hasLinear(const mjModel *m, int k) {
          (m->jnt_type[j] == mjJNT_FREE && k - m->jnt_dofadr[j] < 3);
 }
 Recording readTrace(const string &path, const mjModel *m, const Settings &cfg) {
-  if (cfg.onboard)
-    return onboardTrace(path, m, cfg);
-  ifstream f(path);
-  Recording t{path, {}, 1};
-  double dt = m->opt.timestep;
-  for (string line; getline(f, line);) {
-    auto where = path + ":" + to_string(t.rows.size() + 1);
-    istringstream in(line);
-    size_t original = 1 + m->nq + m->nv + m->nu + m->na;
-    Vec row(original + (cfg.power ? extraColumns(m) : 0));
-    for (size_t k = 0; k < row.size(); k++) {
-      char comma;
-      if (k && (!(in >> comma) || comma != ','))
-        throw runtime_error(where + " expected " + to_string(row.size()) +
-                            " columns");
-      in >> ws;
-      if (k >= original && in.peek() == '?') {
-        in.get();
-        row[k] = NAN;
-        continue;
+  Recording t =
+      cfg.onboard ? onboardTrace(path, m, cfg) : Recording{path, {}, 1};
+  if (!cfg.onboard) {
+    ifstream f(path);
+    for (string line; getline(f, line);) {
+      size_t original = 1 + m->nq + m->nv + m->nu + m->na;
+      Vec row(original + (cfg.power ? extraColumns(m) : 0));
+      csv::Row fields{line};
+      try {
+        for (size_t k = 0; k < row.size(); k++)
+          row[k] = fields.number(k >= original);
+        fields.finish();
+      } catch (const runtime_error &e) {
+        throw runtime_error(path + ":" + to_string(t.rows.size() + 1) +
+                            " expected " + to_string(row.size()) +
+                            " columns: " + e.what());
       }
-      if (!(in >> row[k]) || !isfinite(row[k]))
-        throw runtime_error(where + " expected t,qpos,qvel,ctrl[,act] (" +
-                            to_string(row.size()) + " columns)");
+      t.rows.push_back(std::move(row));
     }
-    string extra;
-    if (in >> extra)
-      throw runtime_error(where + " extra data");
-    if (!t.rows.empty()) {
-      double elapsed = row[0] - t.rows.back()[0];
-      if (t.rows.size() == 1 && elapsed > 0 && elapsed / dt < 10001)
+    if (t.rows.size() < 3 || f.bad())
+      throw runtime_error("cannot read at least three samples: " + path);
+  }
+  double dt = m->opt.timestep;
+  for (size_t i = 0; i < t.rows.size(); i++) {
+    auto &row = t.rows[i];
+    auto where = path + ":" + to_string(i + 1 + cfg.onboard);
+    if (i) {
+      double elapsed = row[0] - t.rows[i - 1][0];
+      if (i == 1 && elapsed > 0 && elapsed / dt < 10001)
         t.substeps = int(round(elapsed / dt));
       if (t.substeps < 1 ||
           abs(elapsed - t.substeps * dt) > .01 * t.substeps * dt)
@@ -61,16 +59,12 @@ Recording readTrace(const string &path, const mjModel *m, const Settings &cfg) {
       mju_normalize4(q);
     }
 
-    t.rows.push_back(std::move(row));
+    if (cfg.power)
+      validatePowerSample(row, m, *cfg.power,
+                          !i || (!cfg.onboard && i + 1 < t.rows.size() &&
+                                 cfg.window && i % cfg.window == 0),
+                          where);
   }
-  if (t.rows.size() < 3 || f.bad())
-    throw runtime_error("cannot read at least three samples: " + path);
-  if (cfg.power)
-    for (size_t i = 0; i < t.rows.size(); i++)
-      validatePowerSample(
-          t.rows[i], m, *cfg.power,
-          !i || (i + 1 < t.rows.size() && cfg.window && i % cfg.window == 0),
-          path + ":" + to_string(i + 1));
   return t;
 }
 
@@ -83,6 +77,8 @@ struct Simulation {
              const Settings &cfg)
       : model(mj_copyModel(nullptr, base), mj_deleteModel),
         data(mj_makeData(model.get()), mj_deleteData) {
+    if (!model->nplugin && !mjcb_sensor)
+      model->opt.disableflags |= mjDSBL_SENSOR;
     applyParams(model.get(), spec, p);
     mj_setConst(model.get(), data.get());
     if (cfg.power)
@@ -97,7 +93,6 @@ struct Simulation {
     const int window = train ? cfg.window : 0;
     if (bus && out)
       bus->header(*out);
-    PowerStep sample;
     auto m = model.get();
     auto d = data.get();
     Vec diff(m->nv), previous(m->na);
@@ -113,7 +108,7 @@ struct Simulation {
         }
       }
       if (i && bus)
-        bus->temperatures(u + m->nu + m->na, train, energy, cfg.thermal);
+        bus->observe(u + m->nu + m->na, train, energy, cfg);
       if (i + 1 == t.rows.size())
         break;
       auto extra = u + m->nu + m->na;
@@ -136,42 +131,12 @@ struct Simulation {
         copy_n(u, m->nu, d->ctrl);
       for (int step = 0; step < t.substeps; step++) {
         if (bus) {
-          bool record =
-              !step &&
-              (energy || (train && (cfg.volts || cfg.amps || cfg.watts)));
-          if (!bus->step(m, d, extra, record ? &sample : nullptr, energy, out))
+          if (!bus->step(m, d, extra[0], energy, out))
             return false;
-          if (!step && !t.currents.empty()) {
-            for (int j = 0; j < m->nu; j++) {
-              double measured = t.currents[i][j];
-              if (!isfinite(measured))
-                continue;
-              double actual = bus->axisCurrent(j);
-              if (energy)
-                energy->iq.add(actual, measured);
-              if (train && cfg.iqWeight)
-                train->push_back((actual - measured) * cfg.iqWeight);
-            }
-          }
-          if (record && energy) {
-            energy->voltage.add(sample.voltage, extra[4 + 2 * m->nu]);
-            energy->current.add(sample.current, extra[5 + 2 * m->nu]);
-            double measured = extra[4 + 2 * m->nu] * extra[5 + 2 * m->nu];
-            if (isfinite(measured)) {
-              energy->power.add(sample.current * sample.voltage, measured);
-              energy->observedJoules += measured * t.substeps * m->opt.timestep;
-            }
-          }
-          if (record && train) {
-            auto add = [&](double value, double measured, double weight) {
-              if (weight > 0 && isfinite(measured))
-                train->push_back(weight * (value - measured));
-            };
-            add(sample.voltage, extra[4 + 2 * m->nu], cfg.volts);
-            add(sample.current, extra[5 + 2 * m->nu], cfg.amps);
-            add(sample.voltage * sample.current,
-                extra[4 + 2 * m->nu] * extra[5 + 2 * m->nu], cfg.watts);
-          }
+          if (!step)
+            bus->observe(extra, train, energy, cfg,
+                         t.currents.empty() ? nullptr : &t.currents[i],
+                         t.substeps * m->opt.timestep);
         }
         mj_step(m, d);
         for (auto &w : d->warning)

@@ -26,30 +26,38 @@ double angle(const Log &log, const Segment &from, const Segment &to) {
          180 / acos(-1.);
 }
 } // namespace
-void advanceGravity(V &v, const V &w, double dt) {
+double advanceGravity(V &v, const V &w, double dt) {
   V axis = w;
   double rate = norm(axis);
   if (!rate)
-    return;
+    return 0;
   for (auto &x : axis)
     x /= rate;
   auto a = cross(axis, v), b = cross(axis, a);
   double theta = rate * dt;
   for (int j = 0; j < 3; j++)
     v[j] += -sin(theta) * a[j] + (1 - cos(theta)) * b[j];
+  return theta;
 }
-void transitions(const Log &raw, const Log &calibrated,
+void transitions(Log &log, const Profile &profile,
                  const std::vector<Segment> &refs) {
   if (refs.size() < 2)
     throw std::runtime_error("need at least two static references");
-  std::cout << "first,end,raw_deg,corrected_deg\n";
+  std::vector<double> before;
   for (size_t i = 1; i < refs.size(); i++) {
     auto &a = refs[i - 1];
     auto &b = refs[i];
     if (a.kind != "pose" || b.kind != "pose" || b.first <= a.end)
       throw std::runtime_error("supply separated static poses only");
-    std::cout << a.end << ',' << b.first << ',' << angle(raw, a, b) << ','
-              << angle(calibrated, a, b) << '\n';
+    before.push_back(angle(log, a, b));
+  }
+  apply(profile, log);
+  std::cout << "first,end,raw_deg,corrected_deg\n";
+  for (size_t i = 1; i < refs.size(); i++) {
+    auto &a = refs[i - 1];
+    auto &b = refs[i];
+    std::cout << a.end << ',' << b.first << ',' << before[i - 1] << ','
+              << angle(log, a, b) << '\n';
   }
 }
 } // namespace imu

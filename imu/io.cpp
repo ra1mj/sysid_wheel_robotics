@@ -1,100 +1,19 @@
-#include "imu.hpp"
+#include "csv.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
-#include <sstream>
 #include <stdexcept>
 namespace imu {
 using namespace std;
 namespace {
-const string raw = "time,ax,ay,az,gx,gy,gz";
 const string fields = "axis,bias,slope,kx,ky,kz,gx,gy,gz";
 const string metadata = "imu_v1,thermal,reference,low,high";
-string line(istream &in) {
-  string s;
-  if (!getline(in, s))
-    throw runtime_error("cannot read input or missing header");
-  if (!s.empty() && s.back() == '\r')
-    s.pop_back();
-  return s;
-}
-struct Row {
-  istringstream in;
-  explicit Row(const string &s) : in(s) {}
-  void comma() {
-    char c;
-    if (!(in >> c) || c != ',')
-      throw runtime_error("expected CSV separator");
-  }
-  string name() {
-    string s;
-    getline(in, s, ',');
-    return s;
-  }
-  double number(bool first = false) {
-    if (!first)
-      comma();
-    double x;
-    if (!(in >> x) || !isfinite(x))
-      throw runtime_error("expected finite CSV number");
-    return x;
-  }
-  V triple() { return {number(), number(), number()}; }
-  void finish() {
-    char c;
-    if (in >> c)
-      throw runtime_error("unexpected CSV columns");
-  }
-};
 void write(ostream &out, const V &x) {
   for (double k : x)
     out << ',' << k;
 }
-ofstream output(const string &path) {
-  ofstream out(path);
-  out.exceptions(ios::badbit | ios::failbit);
-  out << setprecision(17);
-  return out;
-}
 } // namespace
-Log load(const string &path) {
-  ifstream in(path);
-  auto head = line(in);
-  Log log;
-  log.temperature = head == raw + ",temperature";
-  if (!log.temperature && head != raw)
-    throw runtime_error("expected " + raw + "[,temperature]");
-  for (string s; getline(in, s);) {
-    Row r(s);
-    Sample x;
-    x.time = r.number(true);
-    x.a = r.triple();
-    x.w = r.triple();
-    if (log.temperature)
-      x.temp = r.number();
-    r.finish();
-    if (!log.rows.empty() && x.time <= log.rows.back().time)
-      throw runtime_error("timestamps must increase");
-    log.rows.push_back(x);
-  }
-  if (in.bad() || log.rows.empty())
-    throw runtime_error("empty or unreadable log");
-  return log;
-}
-void exportLog(const Log &log, const string &path) {
-  auto out = output(path);
-  out << raw << (log.temperature ? ",temperature" : "") << '\n';
-  for (auto &x : log.rows) {
-    out << x.time;
-    write(out, x.a);
-    write(out, x.w);
-    if (log.temperature)
-      out << ',' << x.temp;
-    out << '\n';
-  }
-  out.close();
-}
 // A turn describes the integral around a single fixed sensor axis, not
 // a general 3-D orientation change. Samples are held over [t[i], t[i+1]).
 vector<Segment> segments(const Log &log, const string &path, bool checkMotion) {
@@ -104,20 +23,20 @@ vector<Segment> segments(const Log &log, const string &path, bool checkMotion) {
   vector<Segment> result;
   auto &data = log.rows;
   for (string s; getline(in, s);) {
-    Row r(s);
+    Row r{s};
     Segment seg{};
     seg.kind = r.name();
     if (seg.kind != "pose" && seg.kind != "turn" && seg.kind != "rate")
       throw runtime_error("unknown reference " + s);
-    auto idx = [&](bool first) {
-      double n = r.number(first);
+    auto idx = [&]() {
+      double n = r.number();
       if (n < 0 || n > data.size() || floor(n) != n)
         throw runtime_error("invalid row index: " + s);
       return size_t(n);
     };
-    seg.first = idx(true);
-    seg.end = idx(false);
-    seg.target = r.triple();
+    seg.first = idx();
+    seg.end = idx();
+    seg.target = triple(r);
     r.finish();
     if (seg.end < seg.first + 5 ||
         (!result.empty() && result.back().end > seg.first))
@@ -148,15 +67,7 @@ vector<Segment> segments(const Log &log, const string &path, bool checkMotion) {
     if (seg.kind == "pose") {
       if (abs(norm(seg.target) - 1) > 1e-5)
         throw runtime_error("pose requires unit direction");
-      double sa = 0, sw = 0;
-      for (size_t i = seg.first; i < seg.end; i++)
-        for (int j = 0; j < 3; j++) {
-          sa += pow(data[i].a[j] - avg.a[j], 2);
-          sw += pow(data[i].w[j] - avg.w[j], 2);
-        }
-      if (checkMotion &&
-          (sqrt(sa / (seg.end - seg.first)) > .5 ||
-           sqrt(sw / (seg.end - seg.first)) > .05 || norm(avg.w) > .2))
+      if (checkMotion && !stationary(log, seg.first, seg.end, avg))
         throw runtime_error("motion detected in pose " + s);
     }
     result.push_back(seg);
@@ -186,10 +97,11 @@ Profile loadProfile(const string &path) {
   if (line(in) != metadata)
     throw runtime_error("unsupported IMU profile");
   Profile p;
-  Row meta(line(in));
+  auto header = line(in);
+  Row meta{header};
   if (meta.name() != "profile")
     throw runtime_error("invalid profile");
-  double flag = meta.number(true);
+  double flag = meta.number();
   if (flag != 0 && flag != 1)
     throw runtime_error("invalid thermal flag");
   p.thermal = flag == 1;
@@ -202,13 +114,14 @@ Profile loadProfile(const string &path) {
   for (int i = 0; i < 6; i++) {
     auto &s = i < 3 ? p.acc : p.gyro;
     int k = i % 3;
-    Row r(line(in));
+    auto text = line(in);
+    Row r{text};
     if (r.name() != string(i < 3 ? "a" : "g") + "xyz"[k])
       throw runtime_error("wrong profile axis order");
-    s.bias[k] = r.number(true);
+    s.bias[k] = r.number();
     s.slope[k] = r.number();
-    s.scale[k] = r.triple();
-    V c = r.triple();
+    s.scale[k] = triple(r);
+    V c = triple(r);
     r.finish();
     if (i >= 3)
       p.coupling[k] = c;

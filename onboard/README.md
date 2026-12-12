@@ -24,6 +24,25 @@ python3 onboard/run.py data/demo_drive/train.csv data/demo_drive/test.csv \
   --bin build/sensors --out data/my_demo --energy-window 2
 ```
 
+## 直接使用厂商反馈
+
+统一入口增加了可选的 `--source`。它读取已经解码的 CSV，不连接硬件、不写入控制指令。单轴可直接用下面的列名，多轴在每个电机字段后加 `:left`、`:right` 等后缀。time 是日志时间（秒）。没有该字段的传感器不需要补零。默认 `native` 沿用原表头。
+
+```sh
+python3 onboard/run.py train.csv test.csv --source unitree --bin build/sensors --out data/unitree_run
+```
+
+| 来源 | 单轴表头示例 | 转换及边界 |
+|---|---|---|
+| [宇树 Go2 SDK2](https://github.com/unitreerobotics/unitree_sdk2/blob/main/include/unitree/idl/go2/MotorState_.hpp) 和 [HG SDK2](https://github.com/unitreerobotics/unitree_sdk2/blob/main/include/unitree/idl/hg/MotorState_.hpp) · `unitree` | `time,q,dq,tau_est,temperature` | q、dq 按 rad 和 rad/s。HG 的温度数组可展开为 `temperature[0]`，默认只用这一通道，不推断探头位置。tau_est 仅用于拟合驱动器的力矩估计 |
+| [宇树独立电机 SDK](https://github.com/unitreerobotics/unitree_actuator_sdk/blob/main/include/unitreeMotor/unitreeMotor.h) · `unitree` | `time,q,dq,tau,temp` | tau 按力矩反馈代理量处理。先确认转子侧或输出侧，角度、速度和力矩要在同一侧。若直接分析转子侧数据，不用于底盘尺寸标定。参照[官方 A1 示例](https://github.com/unitreerobotics/unitree_actuator_sdk/blob/main/example/example_a1_motor_output.cpp) |
+| [ODrive CAN](https://docs.odriverobotics.com/v/latest/manual/can-protocol.html) · `odrive` | `time,Pos_Estimate,Vel_Estimate,Iq_Measured,FET_Temperature` | 圈与圈/s 乘 2π，Iq_Measured 以 A 计。Iq_Setpoint 是可选目标值，Torque_Estimate 仅作估计。驱动器电压电流不会自动作为整包数据 |
+| [ROBOTIS DYNAMIXEL XM430-W350](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/) · `xm430` | `time,Present_Position,Present_Velocity,Present_Current,Present_Temperature` | 已解码的原始计数，位置乘 2π/4096，转速乘 0.229×2π/60，电流乘 0.00269 A，温度以 ℃ 计。反馈电流不标为 Iq。其他型号应核实单位 |
+
+表头是导出约定，不能直接读取二进制报文。按型号解码符号、剔除无效帧、展开位置回绕，再做时间对齐。单轴的通用控制指令可另记为 `u`，多轴用 `u:轴名`。不从反馈倒推指令。没有指令时仍可用轮角和有正反向变化的反馈拟合负载；缺温度时自动使用固定系数。若只有角度和指令则只做响应分析。
+
+程序优先使用实测 Iq；缺少它时能独立输出 `torque_proxy.csv`（N·m）或 `motor_current.csv`（A）。前者检验运动与设备估算值是否一致，不能验证绝对力矩，也不能替代电流或功耗测量。C++ 直接入口 `current_id --help` 支持已统一单位的 `iq:`、`tau_est:`、`motor_A:` 三种列。三种厂商导入使用合成日志做了单位和缺测回归，尚未在对应硬件联机测试。
+
 ## 两次采集怎么做
 
 1. **先确认信号含义**。电流优先使用带正负号的实际 q 轴电流反馈 Iq。保留控制器实际接收的请求值。电池母线电流、三相电流幅值、指令电流不能当作反馈 Iq。左右轮角度统一为前进正向，电流符号对应同向输出力矩。确认温度探头位于驱动板、壳体还是绕组。

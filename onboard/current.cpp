@@ -1,7 +1,9 @@
-// Inverse model in amperes. No force sensor and no motor constant required.
+// Fit the reported load in its native units. Never turn an estimate into
+// measured Iq.
 #include "../torque/regression.hpp"
 #include "log.hpp"
 #include <iomanip>
+#include <sstream>
 using namespace std;
 namespace {
 using Row = regression::Row<8>;
@@ -9,6 +11,7 @@ using Fit = regression::Fit<8>;
 using Rows = vector<Row>;
 using onboard::Log;
 struct Settings {
+  string signal = "iq:";
   int window = 20;
   double minSpeed = .06;
 };
@@ -21,10 +24,12 @@ struct Sample {
 Rows blocks(const Log &log, const string &axis, const Settings &cfg, double ref,
             bool useTemp) {
   vector<Sample> x;
+  x.reserve(log.rows.size());
+  const string angle = "q:" + axis, signal = cfg.signal + axis,
+               temp = "temp:" + axis;
   for (size_t i = 0; i < log.rows.size(); i++) {
-    x.push_back({log.at(i, "time"), log.at(i, "q:" + axis),
-                 log.at(i, "iq:" + axis),
-                 useTemp ? log.at(i, "temp:" + axis) : ref});
+    x.push_back({log.at(i, "time"), log.at(i, angle), log.at(i, signal),
+                 useTemp ? log.at(i, temp) : ref});
   }
   Rows rows;
   int n = cfg.window;
@@ -111,13 +116,12 @@ void identify(const Log &train, const Log &test, const string &axis,
               const Settings &cfg, ostream &out) {
   bool forward = false, reverse = false;
   for (size_t i = 0; i < train.rows.size(); i++) {
-    double iq = train.at(i, "iq:" + axis);
+    double iq = train.at(i, cfg.signal + axis);
     forward |= iq > 0;
     reverse |= iq < 0;
   }
   if (!forward || !reverse)
-    throw runtime_error(
-        axis + ": need both signs of measured torque-producing current");
+    throw runtime_error(axis + ": need both signs of the feedback signal");
   string sensor = "temp:" + axis;
   bool withTemp = train.has(sensor);
   double lo = 0, hi = 0;
@@ -161,7 +165,7 @@ void identify(const Log &train, const Log &test, const string &axis,
   bool valid = physical(chosen, lo - ref, hi - ref);
   if (!valid)
     cerr << "warning: " << axis
-         << " nonphysical estimate, check current sign, units, timing and "
+         << " nonphysical estimate, check feedback sign, units, timing and "
             "loads\n";
   if (outside)
     cerr << "warning: " << axis
@@ -179,7 +183,8 @@ void identify(const Log &train, const Log &test, const string &axis,
 } // namespace
 int main(int argc, char **argv) try {
   constexpr auto usage =
-      "current_id train.csv test.csv [--window frames] [--min-speed "
+      "current_id train.csv test.csv [--signal iq|tau_est|motor_A] [--window "
+      "frames] [--min-speed "
       "rad_s]\nCSV: time,q:axis,iq:axis[,temp:axis],... (rad, signed A, local "
       "degrees C)";
   if (argc == 2 && string(argv[1]) == "--help") {
@@ -190,6 +195,13 @@ int main(int argc, char **argv) try {
     throw runtime_error(usage);
   Settings cfg;
   for (int i = 3; i < argc; i += 2) {
+    if (string(argv[i]) == "--signal") {
+      cfg.signal = string(argv[i + 1]) + ":";
+      if (cfg.signal != "iq:" && cfg.signal != "tau_est:" &&
+          cfg.signal != "motor_A:")
+        throw runtime_error(usage);
+      continue;
+    }
     auto value = onboard::number(argv[i + 1]);
     if (string(argv[i]) == "--window" && value >= 8 && value < 100000 &&
         floor(value) == value)
@@ -202,14 +214,21 @@ int main(int argc, char **argv) try {
   Log train(argv[1]), test(argv[2]);
   if (filesystem::equivalent(argv[1], argv[2]))
     throw runtime_error("use separate recordings");
-  auto axes = train.axes("iq:");
-  if (axes.empty() || axes != test.axes("iq:"))
-    throw runtime_error("matching iq:axis columns required");
+  auto axes = train.axes(cfg.signal);
+  if (axes.empty() || axes != test.axes(cfg.signal))
+    throw runtime_error("matching feedback columns required");
   ostringstream out;
+  bool torque = cfg.signal == "tau_est:";
+  string unit = torque ? "Nm" : "A";
   out << setprecision(12)
-      << "axis,selection,physical,train_windows,test_windows,train_rmse_A,"
-         "fixed_test_rmse_A,test_rmse_A,ref_C,out_of_range,J_over_K,b_over_K,"
-         "Fc_over_K,bias_A,dJ_over_K_dT,db_over_K_dT,dFc_over_K_dT,dbias_dT\n";
+      << "axis,selection,physical,train_windows,test_windows,train_rmse_"
+      << unit << ",fixed_test_rmse_" << unit << ",test_rmse_" << unit
+      << ",ref_C,out_of_range,"
+      << (torque
+              ? "J_proxy,b_proxy,Fc_proxy,bias_Nm,dJ_dT,db_dT,dFc_dT,dbias_dT"
+              : "J_over_K,b_over_K,Fc_over_K,bias_A,dJ_over_K_dT,db_over_K_dT,"
+                "dFc_over_K_dT,dbias_dT")
+      << "\n";
   for (auto &axis : axes)
     identify(train, test, axis, cfg, out);
   cout << out.str();

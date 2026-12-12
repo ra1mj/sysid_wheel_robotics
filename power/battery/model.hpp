@@ -1,8 +1,7 @@
 #pragma once
+#include "../profile.hpp"
 #include <array>
 #include <cmath>
-#include <fstream>
-#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -61,44 +60,15 @@ struct Model {
 };
 
 inline Model load(const std::string &path) {
-  std::ifstream in(path);
-  std::string s;
-  if (!std::getline(in, s))
-    throw std::runtime_error("battery: cannot read " + path);
-  if (!s.empty() && s.back() == '\r')
-    s.pop_back();
-  if (s != header || !std::getline(in, s))
-    throw std::runtime_error("battery: expected header and profile row in " +
-                             path);
-  std::istringstream row(s);
   Model m;
-  char sep;
-  bool first = true;
-  for (double *value :
-       {&m.ocv, &m.ocv_soc, &m.ocv_temp, &m.r0, &m.r0_soc, &m.r0_temp, &m.rp,
-        &m.tau, &m.soc_min, &m.soc_max, &m.temp_min, &m.temp_max}) {
-    if ((!first && (!(row >> sep) || sep != ',')) || !(row >> *value))
-      throw std::runtime_error("battery: malformed profile row in " + path);
-    first = false;
-  }
-  if ((row >> sep) || (in >> sep) || in.bad())
-    throw std::runtime_error("battery: extra or unreadable profile data in " +
-                             path);
+  power::readProfile(path, header,
+                     {&m.ocv, &m.ocv_soc, &m.ocv_temp, &m.r0, &m.r0_soc,
+                      &m.r0_temp, &m.rp, &m.tau, &m.soc_min, &m.soc_max,
+                      &m.temp_min, &m.temp_max});
   m.validate();
   return m;
 }
-
 inline void save(const Model &m, const std::string &path) {
-  m.validate();
-  std::ofstream out(path);
-  out.exceptions(std::ios::badbit | std::ios::failbit);
-  out << header << '\n' << std::setprecision(17);
-  const char *sep = "";
-  for (double x : m.fields()) {
-    out << sep << x;
-    sep = ",";
-  }
-  out << '\n';
-  out.close();
+  power::writeProfile(m, path, header);
 }
 } // namespace battery

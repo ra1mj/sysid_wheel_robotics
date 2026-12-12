@@ -1,4 +1,5 @@
 // Independent-axis inverse dynamics from measured motion and signed torque.
+#include "../common/csv.hpp"
 #include "regression.hpp"
 #include <algorithm>
 #include <array>
@@ -28,13 +29,7 @@ struct Options {
   vector<string> paths;
 };
 
-double number(const string &s) {
-  size_t used = 0;
-  double value = stod(s, &used);
-  if (!isfinite(value) || used != s.size())
-    throw runtime_error("expected finite number");
-  return value;
-}
+using csv::number;
 
 Options parse(int argc, char **argv) {
   Options o;
@@ -103,18 +98,17 @@ Log read_log(const string &path) {
       continue;
     }
     try {
-      istringstream stream(line);
-      vector<string> fields;
-      for (string s; getline(stream, s, ',');)
-        fields.push_back(s);
-      if (fields.size() != (log.direct ? 6u : 5u) || line.back() == ',' ||
-          fields[1].empty() || fields[1].find_first_of(" \"\t") != string::npos)
-        throw runtime_error("invalid CSV record");
-      auto &samples = log.joints[fields[1]];
-      Sample s{number(fields[0]), number(fields[2]), number(fields[3]),
-               number(fields[4]), log.direct ? number(fields[5]) : 0};
+      csv::Row row{line};
+      double time = row.number();
+      auto name = row.name();
+      if (name.find_first_of(" \"\t") != string::npos)
+        throw runtime_error("invalid joint name");
+      auto &samples = log.joints[name];
+      Sample s{time, row.number(), row.number(), row.number(),
+               log.direct ? row.number() : 0};
+      row.finish();
       if (!samples.empty() && s.t <= samples.back().t)
-        throw runtime_error("time must increase for " + fields[1]);
+        throw runtime_error("time must increase for " + name);
       samples.push_back(s);
     } catch (const exception &e) {
       throw runtime_error(path + ":" + to_string(line_num) + " " + e.what());

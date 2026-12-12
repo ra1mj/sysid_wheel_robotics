@@ -1,8 +1,8 @@
 #include "power.hpp"
+#include "../common/csv.hpp"
 #include "bus_root.hpp"
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
 #include <utility>
 
 namespace sid {
@@ -54,8 +54,7 @@ double Bus::demand(double voltage) {
   return power;
 }
 void Bus::header(ostream &out) const {
-  out << setprecision(15)
-      << "time,ambient_C,soc,pack_C,polarization_V,ocv_V,bus_V,bus_A,pack_W,"
+  out << "time,ambient_C,soc,pack_C,polarization_V,ocv_V,bus_V,bus_A,pack_W,"
          "aux_W,pack_heat_W";
   for (size_t i = 0; i < axes.size(); i++)
     for (auto key : {"winding_C", "case_C", "speed_rad_s", "current_A",
@@ -64,26 +63,40 @@ void Bus::header(ostream &out) const {
       out << ",m" << i << "_" << key;
   out << '\n';
 }
-// Score the state at the end of each measured interval, before any
-// training-window reset. This includes the very last observation.
-void Bus::temperatures(const double *x, Vec *residual, Energy *energy,
-                       double weight) const {
-  auto add = [&](double value, double measured, Metric Energy::*metric) {
+// Compare temperatures at the end of the interval, electrical readings
+// at the first physics step. Missing telemetry contributes no residual.
+void Bus::observe(const double *x, Vec *train, Energy *energy,
+                  const Settings &s, const Vec *iq, double interval) const {
+  auto add = [&](double value, double measured, Metric Energy::*field,
+                 double weight) {
     if (!isfinite(measured))
       return;
     if (energy)
-      (energy->*metric).add(value, measured);
-    if (residual && weight > 0)
-      residual->push_back(weight * (value - measured));
+      (energy->*field).add(value, measured);
+    if (train && weight)
+      train->push_back(weight * (value - measured));
   };
-  add(temperature, x[2], &Energy::packTemp);
-  for (size_t i = 0; i < axes.size(); i++) {
-    add(axes[i].winding, x[4 + i], &Energy::windingTemp);
-    add(axes[i].housing, x[4 + axes.size() + i], &Energy::caseTemp);
+  if (interval == 0) {
+    add(temperature, x[2], &Energy::packTemp, s.thermal);
+    for (size_t j = 0; j < axes.size(); ++j) {
+      add(axes[j].winding, x[4 + j], &Energy::windingTemp, s.thermal);
+      add(axes[j].housing, x[4 + axes.size() + j], &Energy::caseTemp,
+          s.thermal);
+    }
+    return;
   }
+  if (iq)
+    for (size_t j = 0; j < axes.size(); j++)
+      add(axes[j].current, (*iq)[j], &Energy::iq, s.iqWeight);
+  double v = x[4 + 2 * axes.size()], i = x[5 + 2 * axes.size()];
+  add(voltage, v, &Energy::voltage, s.volts);
+  add(current, i, &Energy::current, s.amps);
+  add(voltage * current, v * i, &Energy::power, s.watts);
+  if (energy && isfinite(v * i))
+    energy->observedJoules += v * i * interval;
 }
-bool Bus::step(mjModel *m, mjData *data, const double *x, PowerStep *sample,
-               Energy *energy, ostream *out) {
+bool Bus::step(mjModel *m, mjData *data, double ambient, Energy *energy,
+               ostream *out) {
   double dt = m->opt.timestep;
   double ocv = cfg.pack.openCircuit(soc, temperature);
   double e = ocv - vp, r = cfg.pack.resistance(soc, temperature);
@@ -92,8 +105,7 @@ bool Bus::step(mjModel *m, mjData *data, const double *x, PowerStep *sample,
   // We use the high-voltage equilibrium. Refuse an infeasible overspeed
   // rather than silently delivering torque beyond the available voltage.
   double low = 0, regenBound = 0;
-  vector<double> points;
-  points.reserve(axes.size() * 4);
+  points.clear();
   for (size_t i = 0; i < axes.size(); i++) {
     auto &a = axes[i];
     const auto &d = cfg.drives[i];
@@ -149,10 +161,8 @@ bool Bus::step(mjModel *m, mjData *data, const double *x, PowerStep *sample,
   if (!isfinite(amp) || abs(v - e + r * amp) > 1e-7 * max(1., e))
     return false;
   double heat = r * amp * amp + (cfg.pack.rp > 0 ? vp * vp / cfg.pack.rp : 0);
-  if (sample) {
-    sample->voltage = v;
-    sample->current = amp;
-  }
+  voltage = v;
+  current = amp;
   if (energy) {
     energy->drawn += max(0., power) * dt;
     energy->recovered += max(0., -power) * dt;
@@ -162,9 +172,8 @@ bool Bus::step(mjModel *m, mjData *data, const double *x, PowerStep *sample,
     energy->extrapolated |= !cfg.pack.covers(soc, temperature);
   }
   if (out)
-    *out << data->time << ',' << x[0] << ',' << soc << ',' << temperature << ','
-         << vp << ',' << ocv << ',' << v << ',' << amp << ',' << power << ','
-         << cfg.auxiliary << ',' << heat;
+    csv::write<15>(*out, ',', data->time, ambient, soc, temperature, vp, ocv, v,
+                   amp, power, cfg.auxiliary, heat);
   for (size_t i = 0; i < axes.size(); i++) {
     auto &a = axes[i];
     const auto &d = cfg.drives[i];
@@ -187,20 +196,18 @@ bool Bus::step(mjModel *m, mjData *data, const double *x, PowerStep *sample,
       energy->peakWinding = max(energy->peakWinding, a.winding);
     }
     if (out)
-      *out << ',' << a.winding << ',' << a.housing << ',' << a.speed << ','
-           << a.current << ',' << a.maxCurrent << ',' << torque << ',' << shaft
-           << ',' << cu << ',' << loss << ',' << b << ',' << f;
+      csv::write<15>(*out, i + 1 == axes.size() ? '\n' : ',', a.winding,
+                     a.housing, a.speed, a.current, a.maxCurrent, torque, shaft,
+                     cu, loss, b, f);
     a.housing += -expm1(-dt / d.lag) * (a.winding - a.housing);
-    a.winding = d.motor.advance(a.winding, x[0], a.current, dt);
+    a.winding = d.motor.advance(a.winding, ambient, a.current, dt);
     if (!isfinite(a.winding))
       return false;
     if (energy)
       energy->peakWinding = max(energy->peakWinding, a.winding);
   }
-  if (out)
-    *out << '\n';
   temperature += -expm1(-cfg.cooling * dt / cfg.capacity) *
-                 (x[0] + heat / cfg.cooling - temperature);
+                 (ambient + heat / cfg.cooling - temperature);
   vp = cfg.pack.polarize(vp, amp, dt);
   soc -= amp * dt / (3600 * cfg.ampHours);
   if (energy) {

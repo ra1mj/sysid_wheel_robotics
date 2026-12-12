@@ -1,4 +1,5 @@
 // Calibrate wheel geometry using independent planar poses and encoder angles.
+#include "../common/csv.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,7 +8,6 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -52,14 +52,7 @@ struct Sample {
   Wheels phi{};
 };
 using Log = std::vector<Sample>;
-double number(const std::string &s) {
-  std::istringstream in(s);
-  double x;
-  std::string extra;
-  if (!(in >> x) || in >> extra || !std::isfinite(x))
-    throw runtime_error("expected a finite number");
-  return x;
-}
+using csv::number;
 Log load(const char *path, int n) {
   std::ifstream in(path);
   if (!in)
@@ -67,18 +60,12 @@ Log load(const char *path, int n) {
   Log rows;
   for (std::string line; std::getline(in, line);) {
     try {
-      std::istringstream fields(line);
-      auto next = [&]() {
-        std::string s;
-        if (!std::getline(fields, s, ','))
-          throw runtime_error("missing column");
-        return number(s);
-      };
-      Sample r{next(), {next(), next(), next()}};
+      csv::Row fields{line};
+      Sample r{fields.number(),
+               {fields.number(), fields.number(), fields.number()}};
       for (int j = 0; j < n; j++)
-        r.phi[j] = next();
-      if (!fields.eof())
-        throw runtime_error("extra column");
+        r.phi[j] = fields.number();
+      fields.finish();
       if (!rows.empty() && r.time <= rows.back().time)
         throw runtime_error("timestamps must increase");
       rows.push_back(r);

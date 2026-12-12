@@ -145,6 +145,33 @@ def check(root, bin_dir):
             ).read_bytes() == other.read_bytes()
 
 
+    # Same synthetic motion in vendor-specific units. No fabricated pack/Iq telemetry.
+    for vendor, header, task, unit in [
+        ("unitree","q,tau_est,temperature","torque_proxy","Nm"),
+        ("odrive","Pos_Estimate:L,Iq_Measured:L,FET_Temperature:L","load","A"),
+        ("xm430","Present_Position:L,Present_Current:L,Present_Temperature:L","motor_current","A"),
+    ]:
+        files = [root / f"{vendor}_{n}.csv" for n in ("train","test")]
+        for source, dest in zip(("train","test"),files):
+            with (root/f"{source}.csv").open() as inp, dest.open("w") as out:
+                out.write("time,"+header+"\n")
+                for row in csv.DictReader(inp):
+                    q, iq = float(row["q:left"]), float(row["iq:left"])
+                    if vendor=="xm430":
+                        q,iq=round(q*4096/math.tau),round(iq/.00269)
+                    elif vendor=="odrive":
+                        q/=math.tau
+                    out.write(f"{row['time']},{q},{iq},{row['temp:left']}\n")
+        target=root/vendor
+        subprocess.run([sys.executable,Path(__file__).with_name("run.py"),*files,"--source",vendor,"--bin",bin_dir,"--out",target],check=True,capture_output=True)
+        assert not (target/"energy.csv").exists() and not (target/"current_response.csv").exists()
+        if vendor!="odrive":
+            assert not (target/"load.csv").exists()
+        with (target/(task+".csv")).open() as f:
+            row=next(csv.DictReader(f))
+            assert abs(float(row["J_proxy" if unit=="Nm" else "J_over_K"])-.043)<.005
+            assert float(row["test_rmse_"+unit])<.06
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("bin", type=Path)

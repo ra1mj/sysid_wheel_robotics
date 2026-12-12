@@ -1,4 +1,4 @@
-#include "imu.hpp"
+#include "csv.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -13,6 +13,7 @@ double distance(V x, const V &y) {
     x[j] -= y[j];
   return norm(x);
 }
+} // namespace
 Sample average(const Log &data, size_t first, size_t end) {
   Sample mean;
   for (size_t i = first; i < end; i++) {
@@ -26,7 +27,16 @@ Sample average(const Log &data, size_t first, size_t end) {
   mean.time = data.rows[first].time;
   return mean;
 }
-} // namespace
+bool stationary(const Log &data, size_t first, size_t end, const Sample &mean) {
+  double sa = 0, sw = 0;
+  for (size_t i = first; i < end; i++)
+    for (int j = 0; j < 3; j++) {
+      sa += std::pow(data.rows[i].a[j] - mean.a[j], 2);
+      sw += std::pow(data.rows[i].w[j] - mean.w[j], 2);
+    }
+  return norm(mean.w) <= .2 && std::sqrt(sa / (end - first)) <= .5 &&
+         std::sqrt(sw / (end - first)) <= .05;
+}
 std::vector<Rest> rests(const Log &data) {
   auto &d = data.rows;
   std::vector<Rest> result;

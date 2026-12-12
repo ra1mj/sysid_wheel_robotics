@@ -14,6 +14,8 @@ python3 onboard/run.py train.csv test.csv --bin build/sensors --out data/my_run
 
 没有力矩常数时给出以电流表示的等效动力学系数。没有整包电量参考时跳过绝对能耗。差速底盘没有长度参考时输出轮径与轮距比值。若有原始 IMU 记录，还可以使用[无转台手动翻转校准](imu/SELF.md)。
 
+已有宇树 SDK、ODrive 或 XM430-W350 的反馈日志时，参见[厂商列名与单位](onboard/README.md#直接使用厂商反馈)。只使用实际能导出的字段。驱动器估算力矩、反馈电流、整包电流分别处理。
+
 ## 按可用信号选择工具
 
 | 你有哪些数据 | 工具与文档 | 方法与输出 |
@@ -50,7 +52,7 @@ python3 onboard/run.py train.csv test.csv --bin build/sensors --out data/my_run
 
 ## 编译与测试
 
-需要 CMake 3.18+ 及 C++17 编译器。以下命令在仓库根目录执行。只编译十二个不依赖仿真的工具时，无需安装 Python 或 MuJoCo。
+需要 CMake 3.18+ 和支持浮点 std::from_chars、std::to_chars 的 C++17 标准库。以下命令在仓库根目录执行。只编译十二个不依赖仿真的工具时，无需安装 Python 或 MuJoCo。
 
 ```sh
 cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
@@ -108,6 +110,8 @@ python examples/verify.py build/sysid --output data/examples
 每段从实测状态独立初始化。仿真按 XML 定义执行位置、速度或力矩控制，控制器顺序可以与关节顺序不同。被动关节照常参与动力学。通过 mj_differentiatePos 在速度空间计算姿态差，因此浮动基座和球关节的四元数不会被当作四个欧拉角。需记录完整状态，当前不接收外部 mocap 输入，也不自动估计接触、控制延迟或未知的滤波器状态。
 
 ### 优化器与观测权重
+
+LM 自动合并独立运动链上的有限差分，计算压缩雅可比矩阵。共享母线、共享参数、接触、闭链约束或其他不满足独立性条件的模型继续逐参数计算。通过 `--dense` 可强制逐列差分作对照。详见[性能与精度复核](PERFORMANCE.md)。
 
 - `--solver lm` 为默认方法。并行有限差分后求解带自适应阻尼的正规方程，最多 20 轮。适合已有合理初值的精细调整。末尾报告局部灵敏度秩，秩不足表明参数可能相互补偿。它无法证明全局唯一。
 - `--solver de` 使用 DE/rand/1/bin 差分进化，不使用梯度。对初值不确定的少量参数，可先缩小物理边界再搜索。默认种群 24，30 代，种子 42。高维全模型搜索代价高。

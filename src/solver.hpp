@@ -1,5 +1,4 @@
 #pragma once
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -13,11 +12,7 @@ struct Options {
   std::string solver = "lm";
   int iterations = 20, generations = 30, population = 24, threads = 8;
   unsigned seed = 42;
+  bool dense = false;
   double huber = 0;
 };
-// An empty residual indicates a physically invalid trial (e.g. unstable
-// simulation).
-using Evaluate = std::function<Vec(const Vec &)>;
-Vec optimize(const Evaluate &, Vec, const std::vector<Bound> &,
-             const Options &);
 } // namespace sid

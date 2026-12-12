@@ -1,8 +1,7 @@
 #pragma once
 
+#include "../profile.hpp"
 #include <cmath>
-#include <fstream>
-#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -22,8 +21,11 @@ struct Model {
   }
   double constant(double temp) const { return k25 * (1 + beta * (temp - 25)); }
 
+  std::array<double, 6> fields() const {
+    return {r25, alpha, k25, beta, capacity, cooling};
+  }
   void validate() const {
-    for (double x : {r25, alpha, k25, beta, capacity, cooling})
+    for (double x : fields())
       if (!std::isfinite(x))
         throw std::runtime_error("nonfinite motor parameter");
     if (r25 <= 0 || k25 <= 0 || capacity <= 0 || cooling <= 0)
@@ -49,38 +51,15 @@ struct Model {
   }
 };
 
-inline void save(const Model &m, const std::string &path) {
-  m.validate();
-  std::ofstream f(path);
-  f.exceptions(std::ios::failbit | std::ios::badbit);
-  f << header << '\n'
-    << std::setprecision(17) << m.r25 << ',' << m.alpha << ',' << m.k25 << ','
-    << m.beta << ',' << m.capacity << ',' << m.cooling << '\n';
-  f.close();
-}
-
 inline Model load(const std::string &path) {
-  std::ifstream file(path);
-  std::string line;
-  auto fail = std::runtime_error("invalid motor profile: " + path);
-  if (!std::getline(file, line))
-    throw fail;
-  if (!line.empty() && line.back() == '\r')
-    line.pop_back();
-  if (line != header || !std::getline(file, line))
-    throw fail;
-  std::istringstream row(line);
-  Model m{};
-  for (double *field :
-       {&m.r25, &m.alpha, &m.k25, &m.beta, &m.capacity, &m.cooling}) {
-    char sep;
-    if ((field != &m.r25 && (!(row >> sep) || sep != ',')) || !(row >> *field))
-      throw fail;
-  }
-  char extra;
-  if ((row >> extra) || (file >> extra) || file.bad())
-    throw fail;
+  Model m;
+  power::readProfile(
+      path, header,
+      {&m.r25, &m.alpha, &m.k25, &m.beta, &m.capacity, &m.cooling});
   m.validate();
   return m;
+}
+inline void save(const Model &m, const std::string &path) {
+  power::writeProfile(m, path, header);
 }
 } // namespace motor

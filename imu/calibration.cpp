@@ -7,7 +7,6 @@
 #include <stdexcept>
 namespace imu {
 using namespace std;
-double norm(const V &v) { return hypot(v[0], v[1], v[2]); }
 namespace {
 using Vec = vector<double>;
 using Matrix = vector<Vec>;
@@ -196,22 +195,11 @@ Profile biasOnly(const Log &log) {
   auto &data = log.rows;
   if (data.size() < 50 || data.back().time - data.front().time < 1)
     throw runtime_error("need >=50 static samples spanning >=1 s");
-  Profile p;
-  V acc{};
-  for (auto &x : data)
-    for (int j = 0; j < 3; j++) {
-      acc[j] += x.a[j] / data.size();
-      p.gyro.bias[j] += x.w[j] / data.size();
-    }
-  double sa = 0, sw = 0;
-  for (auto &x : data)
-    for (int j = 0; j < 3; j++) {
-      sa += pow(x.a[j] - acc[j], 2);
-      sw += pow(x.w[j] - p.gyro.bias[j], 2);
-    }
-  if (abs(norm(acc) - 9.81) > 2 || norm(p.gyro.bias) > .2 ||
-      sqrt(sa / data.size()) > .5 || sqrt(sw / data.size()) > .05)
+  auto mean = average(log, 0, data.size());
+  if (abs(norm(mean.a) - 9.81) > 2 || !stationary(log, 0, data.size(), mean))
     throw runtime_error("motion or wrong units in static recording");
+  Profile p;
+  p.gyro.bias = mean.w;
   return p;
 }
 void apply(const Profile &p, Log &log) {
