@@ -1,0 +1,13 @@
+train_to_test,uniform_rad,upstream_rad,fitted_rad
+excitation_1->excitation_2,0.0112067,0.00595837,0.00592655
+excitation_1->excitation_3,0.011181,0.00539909,0.0054183
+excitation_1->excitation_4,0.011129,0.00581254,0.00586673
+excitation_2->excitation_1,0.0127468,0.0061006,0.00606004
+excitation_2->excitation_3,0.011181,0.00539909,0.00545374
+excitation_2->excitation_4,0.011129,0.00581254,0.00576686
+excitation_3->excitation_1,0.0127468,0.0061006,0.0060306
+excitation_3->excitation_2,0.0112067,0.00595837,0.00593143
+excitation_3->excitation_4,0.011129,0.00581254,0.00581196
+excitation_4->excitation_1,0.0127468,0.0061006,0.00641262
+excitation_4->excitation_2,0.0112067,0.00595837,0.00603933
+excitation_4->excitation_3,0.011181,0.00539909,0.00576803

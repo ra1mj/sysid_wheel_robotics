@@ -1,0 +1,5 @@
+trace,initial_rad,fitted_rad,improvement_percent
+data/excitation_1.csv,0.0127468,0.00595275,53.2999
+data/excitation_2.csv,0.0112067,0.00592655,47.116
+data/excitation_3.csv,0.011181,0.0054183,51.5401
+data/excitation_4.csv,0.011129,0.00586673,47.2844
