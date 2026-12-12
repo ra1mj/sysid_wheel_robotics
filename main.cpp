@@ -11,6 +11,12 @@ using namespace sid;
 namespace {
 const char *usage =
     R"(sysid [options] model.xml train.csv test.csv [test2.csv ...]
+  --onboard                 named time,q:joint,u:joint,... CSV (scalar joints)
+  --from-rest               allow omitted initial velocities/filter states
+  --iq-map FILE             use measured iq instead of command (requires K25)
+  --cold-start C            missing initial T and ambient = C, relaxed pack
+  --soc X                   missing initial charge fraction [0,1]
+  --iq-weight W             winding current residual weight with --power
   --power FILE              coupled DC drives, battery, and thermal model
   --volts W --amps W        add weighted bus voltage/current residuals
   --watts W                 add weighted pack power residuals
@@ -42,6 +48,14 @@ int main(int argc, char **argv) try {
   bool replay = false;
   for (int i = 1; i < argc; i++) {
     string key = argv[i];
+    if (key == "--onboard") {
+      cfg.onboard = true;
+      continue;
+    }
+    if (key == "--from-rest") {
+      cfg.fromRest = true;
+      continue;
+    }
     if (key == "--replay") {
       replay = true;
       continue;
@@ -70,7 +84,20 @@ int main(int argc, char **argv) try {
         throw runtime_error("out of range: " + key);
       return int(x);
     };
-    if (key == "--power")
+    if (key == "--iq-map")
+      cfg.iqMap = value;
+    else if (key == "--cold-start") {
+      size_t n;
+      cfg.cold = stod(value, &n);
+      if (n != value.size() || !isfinite(cfg.cold) || cfg.cold <= -273.15)
+        throw runtime_error("invalid temperature");
+    } else if (key == "--soc") {
+      cfg.soc = number();
+      if (cfg.soc > 1)
+        throw runtime_error("--soc expects [0,1]");
+    } else if (key == "--iq-weight")
+      cfg.iqWeight = number();
+    else if (key == "--power")
       powerFile = value;
     else if (key == "--volts")
       cfg.volts = number();
@@ -116,6 +143,12 @@ int main(int argc, char **argv) try {
        (cfg.volts || cfg.amps || cfg.watts || cfg.thermal)) ||
       (o.solver != "lm" && o.solver != "de" && o.solver != "hybrid"))
     throw runtime_error(usage);
+  if ((!cfg.onboard && (cfg.fromRest || !cfg.iqMap.empty())) ||
+      ((!cfg.onboard || powerFile.empty()) &&
+       (isfinite(cfg.cold) || isfinite(cfg.soc) || cfg.iqWeight)) ||
+      (cfg.iqWeight && replay) || (!cfg.iqMap.empty() && !powerFile.empty()))
+    throw runtime_error(
+        "use --onboard with --iq-map OR with --power for electrical options");
   char error[2048] = {};
   Model model(filesystem::path(paths[0]).extension() == ".mjb"
                   ? mj_loadModel(paths[0].c_str(), nullptr)
@@ -151,11 +184,15 @@ int main(int argc, char **argv) try {
   for (size_t i = 2; i < paths.size(); i++)
     load(paths[i], false);
   if (cfg.power && !replay) {
-    bool volts = false, amps = false, watts = false, thermal = false;
+    bool iq = false, volts = false, amps = false, watts = false,
+         thermal = false;
     for (auto &t : train)
       for (size_t i = 0; i < t.rows.size(); i++) {
         auto x = t.rows[i].data() + t.rows[i].size() - extraColumns(m);
         if (i + 1 < t.rows.size()) {
+          if (!t.currents.empty())
+            for (double a : t.currents[i])
+              iq |= isfinite(a);
           double v = x[4 + 2 * m->nu], a = x[5 + 2 * m->nu];
           volts |= isfinite(v);
           amps |= isfinite(a);
@@ -167,13 +204,15 @@ int main(int argc, char **argv) try {
             thermal |= isfinite(x[4 + j]);
         }
       }
-    if ((cfg.volts && !volts) || (cfg.amps && !amps) || (cfg.watts && !watts) ||
-        (cfg.thermal && !thermal))
+    if ((cfg.iqWeight && !iq) || (cfg.volts && !volts) || (cfg.amps && !amps) ||
+        (cfg.watts && !watts) || (cfg.thermal && !thermal))
       throw runtime_error(
           "no measurements for requested electrical/thermal objective");
   }
   // Do not overwrite recordings, the original model or calibration files.
   auto inputs = paths;
+  if (!cfg.iqMap.empty())
+    inputs.push_back(cfg.iqMap);
   inputs.insert(inputs.end(), additional.begin(), additional.end());
   if (!config.empty())
     inputs.push_back(config);
@@ -225,6 +264,8 @@ int main(int argc, char **argv) try {
             "loss_Wh,pack_heat_Wh,min_bus_V,peak_abs_A,peak_winding_C,end_soc,"
             "end_pack_C,extrapolated,voltage_rmse_V,current_rmse_A,pack_rmse_C,"
             "winding_rmse_C,case_rmse_C,power_rmse_W,measured_net_Wh";
+  if (cfg.onboard && cfg.power)
+    cout << ",iq_rmse_A";
   cout << '\n' << setprecision(10);
   for (auto records : {&train, &test})
     for (auto &t : *records) {
@@ -268,6 +309,11 @@ int main(int argc, char **argv) try {
         cout << ',';
         if (size_t(e.power.count) + 1 == t.rows.size())
           cout << e.observedJoules / 3600;
+        if (cfg.onboard) {
+          cout << ',';
+          if (e.iq.count)
+            cout << sqrt(e.iq.sum / e.iq.count);
+        }
         if (e.extrapolated)
           cerr << "warning: pack outside calibration envelope in " << t.path
                << '\n';

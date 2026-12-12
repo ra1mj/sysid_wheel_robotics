@@ -19,22 +19,25 @@ double angle(const Log &log, const Segment &from, const Segment &to) {
     double dt = log.rows[i + 1].time - row.time;
     if (dt < .5 * dt0 || dt > 1.5 * dt0)
       throw std::runtime_error("gap in transition samples");
-    V axis = row.w;
-    double rate = norm(axis);
-    if (!rate)
-      continue;
-    for (auto &x : axis)
-      x /= rate;
-    auto a = cross(axis, v), b = cross(axis, a);
-    double theta = rate * dt;
-    for (int j = 0; j < 3; j++)
-      v[j] += -sin(theta) * a[j] + (1 - cos(theta)) * b[j];
+    advanceGravity(v, row.w, dt);
   }
   return atan2(norm(cross(v, to.target)),
                std::inner_product(v.begin(), v.end(), to.target.begin(), 0.0)) *
          180 / acos(-1.);
 }
 } // namespace
+void advanceGravity(V &v, const V &w, double dt) {
+  V axis = w;
+  double rate = norm(axis);
+  if (!rate)
+    return;
+  for (auto &x : axis)
+    x /= rate;
+  auto a = cross(axis, v), b = cross(axis, a);
+  double theta = rate * dt;
+  for (int j = 0; j < 3; j++)
+    v[j] += -sin(theta) * a[j] + (1 - cos(theta)) * b[j];
+}
 void transitions(const Log &raw, const Log &calibrated,
                  const std::vector<Segment> &refs) {
   if (refs.size() < 2)

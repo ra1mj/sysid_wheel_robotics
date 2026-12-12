@@ -39,7 +39,7 @@ struct Metric {
   }
 };
 struct Energy {
-  Metric voltage, current, packTemp, windingTemp, caseTemp, power;
+  Metric iq, voltage, current, packTemp, windingTemp, caseTemp, power;
   double observedJoules = 0;
   double drawn = 0, recovered = 0, mechanical = 0, copper = 0, driveLoss = 0,
          packHeat = 0;
@@ -63,6 +63,7 @@ class Bus {
 public:
   Bus(Power, mjModel *);
   void reset(const double *);
+  double axisCurrent(size_t j) const { return axes.at(j).current; }
   bool step(mjModel *, mjData *, const double *, PowerStep *, Energy *,
             std::ostream *);
   void header(std::ostream &) const;

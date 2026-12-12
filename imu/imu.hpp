@@ -13,6 +13,10 @@ struct Log {
   std::vector<Sample> rows;
   bool temperature = false;
 };
+struct Rest {
+  size_t first, end;
+  Sample mean;
+};
 struct Segment {
   std::string kind;
   size_t first, end;
@@ -39,6 +43,9 @@ void exportLog(const Log &, const std::string &);
 Profile fit(const std::vector<Segment> &, bool, bool, bool);
 Profile biasOnly(const Log &);
 void apply(const Profile &, Log &);
+std::vector<Rest> rests(const Log &);
+void advanceGravity(V &, const V &, double);
+Profile selfCalibration(const Log &, const Log &);
 void detect(const Log &, const std::string &);
 void transitions(const Log &, const Log &, const std::vector<Segment> &);
 void evaluate(const std::vector<Segment> &, const std::vector<Segment> &);

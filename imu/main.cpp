@@ -8,6 +8,7 @@ using namespace imu;
 namespace {
 const char *help = R"(imu_id bias static.csv profile.csv
 imu_id detect raw.csv means.csv > poses.csv
+imu_id self train.csv test.csv profile.csv    (pre-calibrated acceleration)
 imu_id fit raw.csv segments.csv profile.csv [--static-only] [--temperature] [--g-sensitivity] [--gravity 9.80665]
 imu_id transitions profile.csv raw.csv poses.csv
 imu_id evaluate profile.csv raw.csv segments.csv [--gravity 9.80665]
@@ -44,6 +45,15 @@ int main(int argc, char **argv) try {
   }
   if (argc < 5)
     throw runtime_error(help);
+  if (cmd == "self" && argc == 5) {
+    protect(argv[4], {argv[2], argv[3]});
+    if (filesystem::equivalent(argv[2], argv[3]))
+      throw runtime_error(
+          "separate self-calibration train and test logs required");
+    auto profile = selfCalibration(load(argv[2]), load(argv[3]));
+    save(profile, argv[4]);
+    return 0;
+  }
   if (cmd == "apply" && argc == 5) {
     protect(argv[4], {argv[2], argv[3]});
     auto log = load(argv[3]);

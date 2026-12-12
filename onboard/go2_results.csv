@@ -1,0 +1,9 @@
+inputs,trace,split,initial_rad,fitted_rad,improvement_percent
+full,excitation_1,train,0.01274675481,0.005952751361,53.2998677
+full,excitation_2,test,0.01120670988,0.005926544033,47.11611083
+full,excitation_3,test,0.011180985,0.005418297416,51.54007079
+full,excitation_4,test,0.01112902409,0.005866722327,47.28448531
+encoder_command,excitation_1,train,0.01274647867,0.005951853267,53.3059018
+encoder_command,excitation_2,test,0.01120615907,0.005924823169,47.12886786
+encoder_command,excitation_3,test,0.01118080195,0.005417437291,51.54697029
+encoder_command,excitation_4,test,0.01112860983,0.00586496282,47.29833368

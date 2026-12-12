@@ -1,5 +1,6 @@
 #pragma once
 #include "solver.hpp"
+#include <cmath>
 #include <iosfwd>
 #include <memory>
 #include <mujoco/mujoco.h>
@@ -19,10 +20,14 @@ struct Recording {
   std::string path;
   Matrix rows;
   int substeps;
+  Matrix currents{};
 };
 struct Settings {
   double velocity = 0, translation = 1;
   int window = 0;
+  bool onboard = false, fromRest = false;
+  std::string iqMap;
+  double cold = NAN, soc = NAN, iqWeight = 0;
   std::shared_ptr<const Power> power;
   double volts = 0, amps = 0, watts = 0, thermal = 0;
 };
@@ -31,6 +36,7 @@ struct Error {
          linearVelocity = 0;
 };
 using Spec = std::vector<Parameter>;
+Recording onboardTrace(const std::string &, const mjModel *, const Settings &);
 Recording readTrace(const std::string &, const mjModel *, const Settings &);
 Spec parameters(const mjModel *, const std::string &, const Power *);
 void applyParams(mjModel *, const Spec &, const Vec &);

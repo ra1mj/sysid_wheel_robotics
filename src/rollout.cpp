@@ -13,6 +13,8 @@ bool hasLinear(const mjModel *m, int k) {
          (m->jnt_type[j] == mjJNT_FREE && k - m->jnt_dofadr[j] < 3);
 }
 Recording readTrace(const string &path, const mjModel *m, const Settings &cfg) {
+  if (cfg.onboard)
+    return onboardTrace(path, m, cfg);
   ifstream f(path);
   Recording t{path, {}, 1};
   double dt = m->opt.timestep;
@@ -98,7 +100,7 @@ struct Simulation {
     PowerStep sample;
     auto m = model.get();
     auto d = data.get();
-    Vec diff(m->nv);
+    Vec diff(m->nv), previous(m->na);
     for (size_t i = 0; i < t.rows.size(); i++) {
       auto q = t.rows[i].data() + 1, v = q + m->nq, u = v + m->nv;
       if (i) {
@@ -117,14 +119,18 @@ struct Simulation {
       auto extra = u + m->nu + m->na;
       bool reset = !i || (window && i % window == 0);
       if (reset) {
-        if (bus)
+        // In onboard logs only the mechanical state is reset at a window.
+        // Hidden heat and charge states must propagate, never take labels.
+        if (bus && (!cfg.onboard || !i))
           bus->reset(extra);
+        if (m->na)
+          copy_n(d->act, m->na, previous.begin());
         mj_resetData(m, d);
         d->time = t.rows[i][0];
         copy_n(q, m->nq, d->qpos);
         copy_n(v, m->nv, d->qvel);
-        if (m->na)
-          copy_n(u + m->nu, m->na, d->act);
+        for (int a = 0; a < m->na; a++)
+          d->act[a] = isfinite(u[m->nu + a]) ? u[m->nu + a] : previous[a];
       }
       if (m->nu)
         copy_n(u, m->nu, d->ctrl);
@@ -135,6 +141,18 @@ struct Simulation {
               (energy || (train && (cfg.volts || cfg.amps || cfg.watts)));
           if (!bus->step(m, d, extra, record ? &sample : nullptr, energy, out))
             return false;
+          if (!step && !t.currents.empty()) {
+            for (int j = 0; j < m->nu; j++) {
+              double measured = t.currents[i][j];
+              if (!isfinite(measured))
+                continue;
+              double actual = bus->axisCurrent(j);
+              if (energy)
+                energy->iq.add(actual, measured);
+              if (train && cfg.iqWeight)
+                train->push_back((actual - measured) * cfg.iqWeight);
+            }
+          }
           if (record && energy) {
             energy->voltage.add(sample.voltage, extra[4 + 2 * m->nu]);
             energy->current.add(sample.current, extra[5 + 2 * m->nu]);

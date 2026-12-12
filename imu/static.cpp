@@ -27,30 +27,16 @@ Sample average(const Log &data, size_t first, size_t end) {
   return mean;
 }
 } // namespace
-void detect(const Log &data, const std::string &path) {
+std::vector<Rest> rests(const Log &data) {
   auto &d = data.rows;
-  Log output;
-  output.temperature = data.temperature;
-  std::cout << "kind,first,end,x,y,z\n";
+  std::vector<Rest> result;
   size_t begin = 0;
   double lastTime = d.front().time;
   auto flush = [&](size_t end) {
     if (end < begin + 5 || d[end - 1].time - d[begin].time < 1)
       return;
     auto mean = average(data, begin, end);
-    output.rows.push_back(mean);
-    auto largest =
-        std::max_element(mean.a.begin(), mean.a.end(), [](double a, double b) {
-          return std::abs(a) < std::abs(b);
-        });
-    if (std::abs(*largest) < .98 * norm(mean.a))
-      return;
-    V direction{};
-    direction[largest - mean.a.begin()] = std::copysign(1., *largest);
-    std::cout << "pose," << begin << ',' << end;
-    for (double v : direction)
-      std::cout << ',' << v;
-    std::cout << '\n';
+    result.push_back({begin, end, mean});
   };
   V initial{};
   for (size_t first = 0; first < d.size();) {
@@ -74,6 +60,29 @@ void detect(const Log &data, const std::string &path) {
     first = end;
   }
   flush(d.size());
+  return result;
+}
+void detect(const Log &data, const std::string &path) {
+  Log output;
+  output.temperature = data.temperature;
+  std::cout << "kind,first,end,x,y,z\n";
+  for (auto &interval : rests(data)) {
+    auto &mean = interval.mean;
+    auto begin = interval.first, end = interval.end;
+    output.rows.push_back(mean);
+    auto largest =
+        std::max_element(mean.a.begin(), mean.a.end(), [](double a, double b) {
+          return std::abs(a) < std::abs(b);
+        });
+    if (std::abs(*largest) < .98 * norm(mean.a))
+      continue;
+    V direction{};
+    direction[largest - mean.a.begin()] = std::copysign(1., *largest);
+    std::cout << "pose," << begin << ',' << end;
+    for (double v : direction)
+      std::cout << ',' << v;
+    std::cout << '\n';
+  }
   if (output.rows.empty())
     throw std::runtime_error("no static windows of at least one second");
   exportLog(output, path);
