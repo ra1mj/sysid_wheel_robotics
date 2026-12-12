@@ -1,0 +1,6 @@
+# Only fit corrections to the indicated parts. All others stay fixed.
+pack_r_scale pack 0.5 2
+r_scale L,R 0.7 1.3
+k_scale L,R 0.8 1.2
+damping_temp L,R -0.03 0.03
+friction_temp L,R -0.03 0.03

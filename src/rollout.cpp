@@ -1,4 +1,4 @@
-#include "model.hpp"
+#include "power.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -12,18 +12,27 @@ bool hasLinear(const mjModel *m, int k) {
   return m->jnt_type[j] == mjJNT_SLIDE ||
          (m->jnt_type[j] == mjJNT_FREE && k - m->jnt_dofadr[j] < 3);
 }
-Recording readTrace(const string &path, const mjModel *m) {
+Recording readTrace(const string &path, const mjModel *m, const Settings &cfg) {
   ifstream f(path);
   Recording t{path, {}, 1};
   double dt = m->opt.timestep;
   for (string line; getline(f, line);) {
     auto where = path + ":" + to_string(t.rows.size() + 1);
     istringstream in(line);
-    Vec row(1 + m->nq + m->nv + m->nu + m->na);
+    size_t original = 1 + m->nq + m->nv + m->nu + m->na;
+    Vec row(original + (cfg.power ? extraColumns(m) : 0));
     for (size_t k = 0; k < row.size(); k++) {
       char comma;
-      if ((k && (!(in >> comma) || comma != ',')) || !(in >> row[k]) ||
-          !isfinite(row[k]))
+      if (k && (!(in >> comma) || comma != ','))
+        throw runtime_error(where + " expected " + to_string(row.size()) +
+                            " columns");
+      in >> ws;
+      if (k >= original && in.peek() == '?') {
+        in.get();
+        row[k] = NAN;
+        continue;
+      }
+      if (!(in >> row[k]) || !isfinite(row[k]))
         throw runtime_error(where + " expected t,qpos,qvel,ctrl[,act] (" +
                             to_string(row.size()) + " columns)");
     }
@@ -49,10 +58,17 @@ Recording readTrace(const string &path, const mjModel *m) {
         throw runtime_error(where + " invalid quaternion");
       mju_normalize4(q);
     }
+
     t.rows.push_back(std::move(row));
   }
   if (t.rows.size() < 3 || f.bad())
     throw runtime_error("cannot read at least three samples: " + path);
+  if (cfg.power)
+    for (size_t i = 0; i < t.rows.size(); i++)
+      validatePowerSample(
+          t.rows[i], m, *cfg.power,
+          !i || (i + 1 < t.rows.size() && cfg.window && i % cfg.window == 0),
+          path + ":" + to_string(i + 1));
   return t;
 }
 
@@ -60,16 +76,26 @@ namespace {
 struct Simulation {
   Model model;
   Data data;
-  Simulation(const mjModel *base, const Spec &spec, const Vec &p)
+  unique_ptr<Bus> bus;
+  Simulation(const mjModel *base, const Spec &spec, const Vec &p,
+             const Settings &cfg)
       : model(mj_copyModel(nullptr, base), mj_deleteModel),
         data(mj_makeData(model.get()), mj_deleteData) {
     applyParams(model.get(), spec, p);
     mj_setConst(model.get(), data.get());
+    if (cfg.power)
+      bus = make_unique<Bus>(cfg.power->fitted(spec, p), model.get());
   }
   // A window spans N transitions. Its last prediction is scored before the
   // next window restarts from that observation. Test traces never restart.
   template <typename Observe>
-  bool run(const Recording &t, int window, Observe observe) {
+  bool run(const Recording &t, const Settings &cfg, Observe observe,
+           Vec *train = nullptr, Energy *energy = nullptr,
+           ostream *out = nullptr) {
+    const int window = train ? cfg.window : 0;
+    if (bus && out)
+      bus->header(*out);
+    PowerStep sample;
     auto m = model.get();
     auto d = data.get();
     Vec diff(m->nv);
@@ -84,9 +110,15 @@ struct Simulation {
           observe(k, diff[k], dv);
         }
       }
+      if (i && bus)
+        bus->temperatures(u + m->nu + m->na, train, energy, cfg.thermal);
       if (i + 1 == t.rows.size())
         break;
-      if (!i || (window && i % window == 0)) {
+      auto extra = u + m->nu + m->na;
+      bool reset = !i || (window && i % window == 0);
+      if (reset) {
+        if (bus)
+          bus->reset(extra);
         mj_resetData(m, d);
         d->time = t.rows[i][0];
         copy_n(q, m->nq, d->qpos);
@@ -97,6 +129,32 @@ struct Simulation {
       if (m->nu)
         copy_n(u, m->nu, d->ctrl);
       for (int step = 0; step < t.substeps; step++) {
+        if (bus) {
+          bool record =
+              !step &&
+              (energy || (train && (cfg.volts || cfg.amps || cfg.watts)));
+          if (!bus->step(m, d, extra, record ? &sample : nullptr, energy, out))
+            return false;
+          if (record && energy) {
+            energy->voltage.add(sample.voltage, extra[4 + 2 * m->nu]);
+            energy->current.add(sample.current, extra[5 + 2 * m->nu]);
+            double measured = extra[4 + 2 * m->nu] * extra[5 + 2 * m->nu];
+            if (isfinite(measured)) {
+              energy->power.add(sample.current * sample.voltage, measured);
+              energy->observedJoules += measured * t.substeps * m->opt.timestep;
+            }
+          }
+          if (record && train) {
+            auto add = [&](double value, double measured, double weight) {
+              if (weight > 0 && isfinite(measured))
+                train->push_back(weight * (value - measured));
+            };
+            add(sample.voltage, extra[4 + 2 * m->nu], cfg.volts);
+            add(sample.current, extra[5 + 2 * m->nu], cfg.amps);
+            add(sample.voltage * sample.current,
+                extra[4 + 2 * m->nu] * extra[5 + 2 * m->nu], cfg.watts);
+          }
+        }
         mj_step(m, d);
         for (auto &w : d->warning)
           if (w.number)
@@ -109,7 +167,7 @@ struct Simulation {
 } // namespace
 Vec simulate(const mjModel *base, const Spec &spec, const Vec &p,
              const vector<Recording> &trials, const Settings &cfg) {
-  Simulation sim(base, spec, p);
+  Simulation sim(base, spec, p, cfg);
   Vec r, weight(base->nv, 1);
   size_t frames = 0;
   for (auto &t : trials)
@@ -119,32 +177,41 @@ Vec simulate(const mjModel *base, const Spec &spec, const Vec &p,
     if (hasLinear(base, k))
       weight[k] = cfg.translation;
   for (const auto &t : trials) {
-    if (!sim.run(t, cfg.window, [&](int k, double dq, double dv) {
-          r.push_back(dq * weight[k]);
-          if (cfg.velocity > 0)
-            r.push_back(dv * weight[k] * cfg.velocity);
-        }))
+    if (!sim.run(
+            t, cfg,
+            [&](int k, double dq, double dv) {
+              r.push_back(dq * weight[k]);
+              if (cfg.velocity > 0)
+                r.push_back(dv * weight[k] * cfg.velocity);
+            },
+            &r))
       return {};
   }
   return r;
 }
 Error measure(const mjModel *base, const Spec &spec, const Vec &p,
-              const Recording &t, double translation) {
-  Simulation sim(base, spec, p);
+              const Recording &t, const Settings &cfg, Energy *energy,
+              ostream *out) {
+  double translation = cfg.translation;
+  Simulation sim(base, spec, p, cfg);
   Error e;
   size_t linear = 0, angular = 0;
   for (int k = 0; k < base->nv; k++)
     hasLinear(base, k) ? ++linear : ++angular;
-  if (!sim.run(t, 0, [&](int k, double dq, double dv) {
-        if (hasLinear(base, k)) {
-          e.position += dq * dq;
-          e.linearVelocity += dv * dv;
-        } else {
-          e.angle += dq * dq;
-          e.angularVelocity += dv * dv;
-        }
-      }))
-    throw runtime_error("unstable open-loop replay: " + t.path);
+  if (!sim.run(
+          t, cfg,
+          [&](int k, double dq, double dv) {
+            if (hasLinear(base, k)) {
+              e.position += dq * dq;
+              e.linearVelocity += dv * dv;
+            } else {
+              e.angle += dq * dq;
+              e.angularVelocity += dv * dv;
+            }
+          },
+          nullptr, energy, out))
+    throw runtime_error(
+        "unstable replay or infeasible electrical operating point: " + t.path);
   // Include the zero residual of the initial measurement for v1 comparability.
   double n = t.rows.size();
   e.q =

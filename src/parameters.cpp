@@ -1,4 +1,4 @@
-#include "model.hpp"
+#include "power.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -23,10 +23,15 @@ double *attribute(const mjModel *m, const string &type) {
     return m->dof_frictionloss;
   throw runtime_error("unknown parameter " + type);
 }
+bool electrical(const string &type) {
+  return type == "case_lag" || type == "damping_temp" ||
+         type == "friction_temp" || type == "pack_r_scale" ||
+         type == "r_scale" || type == "k_scale";
+}
 double delta(const string &type) { return type == "armature" ? 1e-5 : 1e-4; }
 } // namespace
 
-Spec parameters(const mjModel *m, const string &file) {
+Spec parameters(const mjModel *m, const string &file, const Power *power) {
   Spec spec;
   if (file.empty()) {
     for (int j = 0; j < m->njnt; j++)
@@ -54,15 +59,30 @@ Spec parameters(const mjModel *m, const string &file) {
         continue;
       double lo, hi;
       if (!(words >> names >> lo >> hi) || words >> extra || !isfinite(hi) ||
-          !(0 <= lo && lo < hi) || names.back() == ',')
+          !(lo < hi) || names.back() == ',')
         throw runtime_error("expected: type target[,target] lower upper: " +
                             line);
+      bool temperature = type == "damping_temp" || type == "friction_temp";
+      if (!temperature && lo < 0)
+        throw runtime_error("negative bounds require temperature slopes");
       bool body = type == "mass_scale", gain = type == "gain_scale";
-      if ((body || gain) && lo <= 0)
+      if ((body || gain || (electrical(type) && !temperature)) && lo <= 0)
         throw runtime_error("scale must stay positive");
       Parameter param{type, names, {}, 0, {lo, hi, delta(type)}};
       istringstream items(names);
       for (string name; getline(items, name, ',');) {
+        if (electrical(type)) {
+          if (!power)
+            throw runtime_error(type + " requires --power");
+          int id = type == "pack_r_scale"
+                       ? (name == "pack" ? 0 : -1)
+                       : mj_name2id(m, mjOBJ_ACTUATOR, name.c_str());
+          if (id < 0 || !used.emplace(type, id).second)
+            throw runtime_error("unknown or repeated power target " + name);
+          param.initial += power->initial(type, id);
+          param.ids.push_back(id);
+          continue;
+        }
         int id = mj_name2id(m,
                             body   ? mjOBJ_BODY
                             : gain ? mjOBJ_ACTUATOR
@@ -75,6 +95,9 @@ Spec parameters(const mjModel *m, const string &file) {
             throw runtime_error("need massive body: " + name);
           param.initial = 1;
         } else if (gain) {
+          if (power && power->drives.at(id).mode != "servo")
+            throw runtime_error(
+                "gain_scale requires servo mode when using --power");
           if (m->actuator_gaintype[id] != mjGAIN_FIXED ||
               (m->actuator_biastype[id] != mjBIAS_NONE &&
                m->actuator_biastype[id] != mjBIAS_AFFINE))
@@ -105,6 +128,8 @@ Spec parameters(const mjModel *m, const string &file) {
 void applyParams(mjModel *m, const Spec &spec, const Vec &x) {
   for (size_t i = 0; i < x.size(); i++) {
     auto &p = spec[i];
+    if (electrical(p.type))
+      continue;
     for (int id : p.ids) {
       if (p.type == "mass_scale") {
         m->body_mass[id] *= x[i];

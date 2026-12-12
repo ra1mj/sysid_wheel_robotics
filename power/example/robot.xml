@@ -1,0 +1,17 @@
+<mujoco model="dual drive dynamometer">
+  <option timestep="0.005" gravity="0 0 0" integrator="Euler"/>
+  <worldbody>
+    <body name="wheel_l" pos="0 0.2 0">
+      <joint name="left" axis="0 1 0" damping="0.075" armature="0.012" frictionloss="0.11"/>
+      <geom type="cylinder" size="0.12 0.03" mass="1.5" zaxis="0 1 0"/>
+    </body>
+    <body name="wheel_r" pos="0 -0.2 0">
+      <joint name="right" axis="0 1 0" damping="0.068" armature="0.014" frictionloss="0.12"/>
+      <geom type="cylinder" size="0.12 0.03" mass="1.6" zaxis="0 1 0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="L" joint="left" gear="2"/>
+    <motor name="R" joint="right" gear="1.5"/>
+  </actuator>
+</mujoco>

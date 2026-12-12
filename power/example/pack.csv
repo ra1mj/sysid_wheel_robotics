@@ -1,0 +1,2 @@
+ocv,ocv_soc,ocv_temp,r0,r0_soc,r0_temp,rp,tau,soc_min,soc_max,temp_min,temp_max
+24,4,0.006,0.115,-0.04,-0.0008,0.035,1.8,0.1,0.95,0,60

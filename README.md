@@ -1,9 +1,12 @@
 # 机器人参数辨识与 IMU 校准 · C++17
 
-按手里能测到的数据选择工具。六个命令行程序的拟合、校正和误差评估均使用 C++17。Python 脚本用于准备公开数据、生成测试信号、独立回放和汇总报告。
+按手里能测到的数据选择工具。九个命令行程序的拟合、校正和误差评估均使用 C++17。Python 脚本用于准备公开数据、生成测试信号、独立回放和汇总报告。
 
 | 你有哪些数据 | 工具与文档 | 方法与输出 |
 |---|---|---|
+| 电池电压、电流、SOC、温度及环境温度 | [battery_id](power/battery/README.md) | 辨识开路电压、内阻、极化和热参数，预测端功率和能量 |
+| 电机侧带载与冷却数据 | [motor_id](power/motor/README.md) | 温变电阻、反电动势和力矩常数、绕组热容和散热系数 |
+| 传感器原始读数、局部温度、独立参考值 | [sensor_temp_id](sensor_temp/README.md) | 通道零偏、增益、热滞后、编码器周期误差及同步日志校正 |
 | IMU 原始六轴记录，已知静止姿态或转角 | [imu_id](imu/README.md) | 自动检测静止段，六面与单轴转动标定，QR 与 Huber 重加权，校正矩阵、温漂、比力敏感性 |
 | IMU 多方向静置，放置角度未知 | [imu_ellipsoid](imu/ELLIPSOID.md) | 鲁棒椭球拟合，估计加速度零偏和对称正定校正矩阵 |
 | 长时间连续静置的 IMU 记录 | [imu_noise](imu/NOISE.md) | 六轴 Allan 偏差、白噪声筛查和静止统计 |
@@ -13,6 +16,14 @@
 
 轮式机器人可以从 IMU 静止与翻转测试开始，用测得的轮端力矩分析轮组，再用外部参考位姿验证底盘里程计。用同一组轮编码器积分出的里程计作参考会造成循环验证。
 
+## 电机功率、电池和温度如何影响整机
+
+[电热联合辨识指南](power/README.md) 介绍如何将电池、电机和传感器数据接入原来的动力学程序。使用 `sysid --power`，多个执行器通过同一母线互相影响，模型按物理步计算压降、制动回馈、温升、限流及温度相关摩擦。用 `--replay` 可在不重新拟合的情况下验证新记录。
+
+![双轮带噪声合成测试的电功率、电压、温度和电流](power/overview.svg)
+
+[LG HG2 公开单体实验](power/battery/README.md) 中，1-RC 模型加入温度项后，10 ℃ 和 40 ℃ HWFET 的端电压 RMSE 分别从 48.06 降到 20.08 mV、36.42 降到 17.36 mV。25 ℃ US06 没有改善。上图来自[合成双轮实验](power/results.csv)，尚未以真实整机日志验证。模型用于离线辨识，示例限值不能作为硬件保护参数。
+
 ## IMU 公开记录验证
 
 [校准与验收指南](imu/README.md) 包含六面摆放、正反转、跨温度、留出数据和异常输入测试。公开 Ferraris 记录里，各面静止段后半段的平均比力向量 RMSE 从 0.9342 降至 0.0231 m/s²。五次未用于拟合的翻转中，陀螺积分的终点倾角 RMSE 从 1.891° 降到 0.761°。这是同一传感器同一场次的验证，无法验证绝对航向或跨设备精度。
@@ -21,7 +32,7 @@
 
 ## 编译与测试
 
-需要 CMake 3.18+ 及 C++17 编译器。以下命令在仓库根目录执行。只编译五个不依赖仿真的工具时，无需安装 Python 或 MuJoCo。
+需要 CMake 3.18+ 及 C++17 编译器。以下命令在仓库根目录执行。只编译八个不依赖仿真的工具时，无需安装 Python 或 MuJoCo。
 
 ```sh
 cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
@@ -43,10 +54,11 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-CTest 的七组测试全部离线运行，覆盖三项 IMU 工具、底盘、力矩辨识、三种 MuJoCo 机构及优化器。下列公开数据实验需要首次联网，下载文件通过固定版本的 Git blob 哈希校验，缓存于 data/。
+CTest 的 12 组测试全部离线运行，覆盖 IMU、传感器温漂、底盘、力矩、电池、电机、母线求解、整机电热回放、三种 MuJoCo 机构及优化器。下列公开数据实验需要首次联网，下载文件通过固定版本的 Git blob 哈希或发布的 SHA-256 校验，缓存于 data/。
 
 ```sh
 python imu/public.py build/imu_id
+python power/battery/public.py build/battery_id
 python prepare.py
 python verify.py
 python pegasus/verify.py build/sysid
@@ -71,7 +83,7 @@ python examples/verify.py build/sysid --output data/examples
   examples/wheels.xml data/examples/wheels/train.csv data/examples/wheels/test.csv
 ```
 
-输入是 MJCF 和无表头 CSV。每行依次为时间秒、全部 qpos、全部 qvel、全部 ctrl、全部 act，列数为 1+nq+nv+nu+na。各块按 MuJoCo 模型数组顺序填写，na 为 0 时省略 act。位置使用 m、rad 或 wxyz 单位四元数，速度使用 m/s、rad/s，控制量按执行器定义。轮角要连续展开。采样间隔必须为仿真步长的正整数倍，允许 1% 抖动。子步之间控制量保持不变。
+默认输入是 MJCF 和无表头 CSV。也支持同版本 MJB。电热模式请按[扩展格式](power/README.md)追加遥测列。每行依次为时间秒、全部 qpos、全部 qvel、全部 ctrl、全部 act，列数为 1+nq+nv+nu+na。各块按 MuJoCo 模型数组顺序填写，na 为 0 时省略 act。位置使用 m、rad 或 wxyz 单位四元数，速度使用 m/s、rad/s，控制量按执行器定义。轮角要连续展开。采样间隔必须为仿真步长的正整数倍，允许 1% 抖动。子步之间控制量保持不变。
 
 每段从实测状态独立初始化。仿真按 XML 定义执行位置、速度或力矩控制，控制器顺序可以与关节顺序不同。被动关节照常参与动力学。通过 mj_differentiatePos 在速度空间计算姿态差，因此浮动基座和球关节的四元数不会被当作四个欧拉角。需记录完整状态，当前不接收外部 mocap 输入，也不自动估计接触、控制延迟或未知的滤波器状态。
 

@@ -1,0 +1,5 @@
+# battery profile     Ah  J/K W/K aux_W
+battery pack.csv      6   420 1.6 3
+# motor name profile mode Imax eta_drive eta_regen derate_C cutoff_C case_lag_s damping_slope friction_slope
+motor L winding.csv duty    15 0.92 0.74 65 95 5 0 0
+motor R winding.csv current 16 0.93 0.70 65 95 6 0 0
