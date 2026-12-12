@@ -3,3 +3,4 @@ data/
 .venv/
 fitted.mjb
 parameters.csv
+fit.csv

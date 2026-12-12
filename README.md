@@ -1,60 +1,106 @@
-# 用 C++ 和 MuJoCo 辨识机器人关节参数
+# 机器人参数辨识与 IMU 校准 · C++17
 
-移植自 [IIT DLS Lab 的 sim2real-robot-identification](https://github.com/iit-DLSLab/sim2real-robot-identification/tree/253bf7ca53ca3519c20b58c27a8676a014441448) 的固定基座、位置 PD 控制、关节参数辨识流程。核心在 [main.cpp](main.cpp)，只依赖 MuJoCo C API 和 C++17 标准库。Python 用于转换指定数据和独立测试。
+按手里能测到的数据选择工具。六个命令行程序的拟合、校正和误差评估均使用 C++17。Python 脚本用于准备公开数据、生成测试信号、独立回放和汇总报告。
 
-**结论**　对 Go2 四段公开记录，统一初值经拟合后，在另外三段上的位置预测均改善。轮流训练共 12 组，合并 RMSE 从 0.011586 降到 0.005879 rad，下降 49.25%。上游 XML 本身已有较好的参数，合并 RMSE 为 0.005824 rad，本实现重拟合后平均略差约 0.96%。若直接使用这台 Go2 的现成模型，建议保留上游参数。
+| 你有哪些数据 | 工具与文档 | 方法与输出 |
+|---|---|---|
+| IMU 原始六轴记录，已知静止姿态或转角 | [imu_id](imu/README.md) | 自动检测静止段，六面与单轴转动标定，QR 与 Huber 重加权，校正矩阵、温漂、比力敏感性 |
+| IMU 多方向静置，放置角度未知 | [imu_ellipsoid](imu/ELLIPSOID.md) | 鲁棒椭球拟合，估计加速度零偏和对称正定校正矩阵 |
+| 长时间连续静置的 IMU 记录 | [imu_noise](imu/NOISE.md) | 六轴 Allan 偏差、白噪声筛查和静止统计 |
+| 轮编码器与独立外部位姿 | [drive_id](drive/README.md) | 差速、X 型麦克纳姆或三轮全向运动学标定，估计各轮有效半径和转向几何参数 |
+| 关节角度、速度、有符号力矩 | [torque_id](torque/README.md) | OLS、Huber IRLS、带遗忘因子的平方根 RLS，直接或积分回归，估计惯量、阻尼、干摩擦、偏置及可选重力项 |
+| MuJoCo 模型、完整状态和控制日志 | [sysid](#mujoco-动力学辨识) | LM、差分进化及混合优化，可联合拟合多个关节、连杆质量比例与执行器响应比例 |
 
-## 原项目怎么工作
+轮式机器人可以从 IMU 静止与翻转测试开始，用测得的轮端力矩分析轮组，再用外部参考位姿验证底盘里程计。用同一组轮编码器积分出的里程计作参考会造成循环验证。
 
-1. 采集。上游的 collection_trajectories.py 生成扫频、姿态缓变等激励。run_collection_quadruped_ros2.py 和 run_collection_manipulator_ros2.py 负责通过 ROS 2 采集指令、位置、速度、增益和时间。固定机身、足端悬空可以减少地面接触的影响。让不同关节以不同频率运动有助于区分惯性和摩擦。
-2. 建模。sysid_mujoco/common.py 处理浮动基座、碰撞、关节顺序、执行器和数据。位置模式下，本例目标速度为零，驱动力矩为 25 × (目标角度 − 当前仿真角度) − 1.5 × 当前仿真角速度。这里使用仿真状态反馈，避免用实测状态不断修正预测。
-3. 辨识。上游 sysid_mujoco/my_fit.py 调用 MuJoCo SysID 优化轨迹残差。每关节有三项待调参数。damping 产生随速度增大的黏性阻力，armature 表示折算到关节的附加惯量，frictionloss 由 MuJoCo 的干摩擦约束处理。慢速换向、较高匀速和快速加减速分别有助于观察这些作用，但它们也会相互补偿。
-4. 扩展。上游支持共享延迟、质量、质心和惯量张量等选项，完整惯量采用伪惯量的 Cholesky 参数化来维持物理一致性。sysid_isaaclab/my_fit.py 是另一条基于 PACE 和 CMA-ES 的搜索路径。上游还提供评估脚本和可视化。
+## IMU 公开记录验证
 
-## C++ 实现与差异
+[校准与验收指南](imu/README.md) 包含六面摆放、正反转、跨温度、留出数据和异常输入测试。公开 Ferraris 记录里，各面静止段后半段的平均比力向量 RMSE 从 0.9342 降至 0.0231 m/s²。五次未用于拟合的翻转中，陀螺积分的终点倾角 RMSE 从 1.891° 降到 0.761°。这是同一传感器同一场次的验证，无法验证绝对航向或跨设备精度。
 
-每条轨迹用实测首帧 q、dq 初始化。第 k 帧先比较仿真 q 与记录 q，再输入该帧位置命令并推进 5 ms。每段 4800 帧，全部 12 个关节一起仿真。损失是所有帧、所有关节角度残差的平方和。速度只用于首帧初始化，后续由动力学求解。
+![IMU 动态倾角测试](imu/tilt.svg)
 
-对 36 个参数做并行前向有限差分，每个任务有独立的模型和状态。求解带对角阻尼的高斯牛顿方程，将候选参数投影回边界，仅接受训练误差下降的更新。阻尼、附加惯量和干摩擦的范围依次为 [0.01, 7]、[0.001, 1]、[0.001, 7]。最多 12 轮，改进小于 1e-8 rad 时提前停止。这个求解器独立实现，未逐行复刻上游优化器。
+## 编译与测试
 
-仅覆盖离线关节辨识。未移植 ROS 2 采集、Isaac Lab、延迟和连杆惯性拟合、自动固定任意模型、HTML 报告。示例 go2.xml 取自上述版本的 sysid_mujoco/generated/go2/go2_fixed_base_sysid.xml，移除依赖绝对路径的显示网格，保留显式惯性和 PD 参数，步长设为 0.005 秒。原许可见 [LICENSE](LICENSE)。
+需要 CMake 3.18+ 及 C++17 编译器。以下命令在仓库根目录执行。只编译五个不依赖仿真的工具时，无需安装 Python 或 MuJoCo。
 
-## 复现
+```sh
+cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build/sensors -j 4
+./build/sensors/imu_id --help
+python3 imu/public.py build/sensors/imu_id
+```
 
-已在 macOS arm64、AppleClang、Python 3.13、MuJoCo 3.5.0 下运行。需 CMake 3.18+。以下命令从项目根目录执行。
+最后一行是可选的联网复现实验，只用 Python 标准库。完整构建和测试已在 macOS arm64、AppleClang、Python 3.13 和 MuJoCo 3.5.0 运行。测试脚本需要 NumPy，仿真测试还需要与 C++ 同版的 Python MuJoCo 绑定。
 
 ```sh
 python3.13 -m venv .venv
 source .venv/bin/activate
-python -m pip install mujoco==3.5.0 numpy
+python -m pip install numpy mujoco==3.5.0
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$(command -v python)" \
   -DMUJOCO_DIR="$(python -c 'import pathlib,mujoco; print(pathlib.Path(mujoco.__file__).parent)')"
-cmake --build build
-python prepare.py
-./build/sysid data/uniform.xml data/excitation_{1,2,3,4}.csv
-./build/sysid go2.xml data/excitation_{1,2,3,4}.csv
-python verify.py
+cmake --build build -j 4
+ctest --test-dir build --output-on-failure
 ```
 
-prepare.py 下载四个指定 Torch 文件，核对 Git blob 哈希后直接读取已知布局的 float32 数组，不执行 pickle。此转换器仅适用这四个文件。已核对四段的 Kp、Kd 均为 25、1.5，目标速度均为零。
+CTest 的七组测试全部离线运行，覆盖三项 IMU 工具、底盘、力矩辨识、三种 MuJoCo 机构及优化器。下列公开数据实验需要首次联网，下载文件通过固定版本的 Git blob 哈希校验，缓存于 data/。
 
-命令行第一个 CSV 用于拟合，其余只做评估。标准输出是逐段 RMSE，参数写入 parameters.csv，模型写入 fitted.mjb，每次覆盖。MJB 请用同版本 MuJoCo 加载。已有 CSV 和 MuJoCo 开发库时，可跳过 Python 环境，直接将 MUJOCO_DIR 指向库的安装目录。
+```sh
+python imu/public.py build/imu_id
+python prepare.py
+python verify.py
+python pegasus/verify.py build/sysid
+```
 
-自有数据使用无表头 CSV，每行依次为时间（秒）、N 个角度（rad）、N 个角速度（rad/s）、N 个目标角度（rad）。模型需固定基座，每关节一个同序的直接关节位置执行器，增益与记录一致。时间间隔需与 XML 步长相符，允许 1% 偏差。请自行核对单位、关节顺序及时间对齐。轮式底盘的速度控制、轮胎滑移和轮地接触需要额外建模和验证。
+## 实验结果怎么读
 
-## 验证结果与限制
+| 记录 | 留出集评估 | 结论 |
+|---|---|---|
+| [Go2 四段公开记录](GO2.md) | 每段轮流训练，其余三段测试，共 12 组 | 合并角度 RMSE 从统一初值 0.011586 降到 0.005879 rad，改善 49.25%。上游已有参数为 0.005824 rad，重拟合平均略差 0.96% |
+| [Pegasus 六段公开记录](pegasus/README.md) | 前三段联合训练，后三段速度更快，整段测试 | 从上游模型出发，Huber 训练后合并角度 RMSE 从 0.012051 降到 0.009947 rad，改善 17.46%。第 5 段速度误差略升，右前大腿阻尼触及下界 |
+| [机械臂、悬空双轮、漂浮机械臂](examples/README.md) | 已知参数的无噪声合成实验，另用 Python 重放导出的 MJB | 三套模型均通过参数恢复和留出检验，覆盖移动关节、被动腕轴、速度滤波、力矩控制与四元数 |
+| [底盘标定](drive/README.md)与[独立关节力矩](torque/README.md) | 不同测试激励，合成数据中加入噪声、异常值或参数变化 | 检验算法、几何条件和遗忘因子，实际轮地打滑与负载变化仍需实测 |
 
-固定第 1 段训练，以下均为关节角 RMSE，单位 rad。统一初值是人为设置的对照，所有关节取 0.2、0.02、0.3，其他动力学和控制器不变。
+上游 XML 的原始训练划分未知。两套四足实验均为固定基座公开记录回放。合成实验验证实现与受控假设，不代表所有真机都能获得相同改善。
 
-|记录|统一初值|从统一初值拟合后|上游 XML|从上游拟合后|
-|---|---:|---:|---:|---:|
-|1 训练|0.012747|0.005953|0.006101|0.005953|
-|2 测试|0.011207|0.005927|0.005958|0.005927|
-|3 测试|0.011181|0.005418|0.005399|0.005418|
-|4 测试|0.011129|0.005867|0.005813|0.005867|
+## MuJoCo 动力学辨识
 
-原始输出见 [统一初值](uniform.csv) 和 [上游初值](results.csv)。[交叉验证](cross_validation.csv) 每次用一段拟合，另三段测试。每行 fitted_rad 来自统一初值，upstream_rad 是未再拟合的上游 XML。合并按各行 RMSE 平方的均值开根号。相对上游 6 胜 6 负。同一记录多次参与评估，12 组并非独立样本。无法确认上游 XML 的标定使用了哪些记录。
+```sh
+python examples/verify.py build/sysid --output data/examples
+./build/sysid --solver lm --velocity 0.02 --window 150 --out data/wheel_fit \
+  examples/wheels.xml data/examples/wheels/train.csv data/examples/wheels/test.csv
+```
 
-verify.py 还用 Python MuJoCo 独立生成无噪声观测，将原 XML 的 36 项参数作为真值，从统一初值恢复，再读取 C++ 导出的 MJB 检查参数。实测最大相对误差约 5.1e-12，另一段合成轨迹 RMSE 约 8.7e-15 rad。测试要求各参数误差在 1% 内，合成测试 RMSE 小于 1e-5 rad，且所有跨记录测试优于统一初值。
+输入是 MJCF 和无表头 CSV。每行依次为时间秒、全部 qpos、全部 qvel、全部 ctrl、全部 act，列数为 1+nq+nv+nu+na。各块按 MuJoCo 模型数组顺序填写，na 为 0 时省略 act。位置使用 m、rad 或 wxyz 单位四元数，速度使用 m/s、rad/s，控制量按执行器定义。轮角要连续展开。采样间隔必须为仿真步长的正整数倍，允许 1% 抖动。子步之间控制量保持不变。
 
-合成实验共用同一物理引擎，只验证实现与理想条件下的可恢复性。公开记录回放衡量同类运动下的预测能力。控制延迟、测量噪声和模型偏差都可能被吸收到等效参数中。没有在新硬件上采集或部署，也没有验证负载变化、行走稳定性或轮式机器人性能。
+每段从实测状态独立初始化。仿真按 XML 定义执行位置、速度或力矩控制，控制器顺序可以与关节顺序不同。被动关节照常参与动力学。通过 mj_differentiatePos 在速度空间计算姿态差，因此浮动基座和球关节的四元数不会被当作四个欧拉角。需记录完整状态，当前不接收外部 mocap 输入，也不自动估计接触、控制延迟或未知的滤波器状态。
+
+### 优化器与观测权重
+
+- `--solver lm` 为默认方法。并行有限差分后求解带自适应阻尼的正规方程，最多 20 轮。适合已有合理初值的精细调整。末尾报告局部灵敏度秩，秩不足表明参数可能相互补偿。它无法证明全局唯一。
+- `--solver de` 使用 DE/rand/1/bin 差分进化，不使用梯度。对初值不确定的少量参数，可先缩小物理边界再搜索。默认种群 24，30 代，种子 42。高维全模型搜索代价高。
+- `--solver hybrid` 用 DE 的最佳候选初始化 LM。可用 `--iterations`、`--population`、`--generations`、`--seed` 和 `--threads` 调整预算。
+- `--train extra.csv` 可多次追加训练记录。位置参数中，XML 后的第一个 CSV 用于训练，余下 CSV 始终只评分。样本多的轨迹对损失贡献更大。
+- `--translation W` 将米乘以 W 后与角度合并，默认 1 rad/m。可按特征长度的倒数选择。默认只拟合位置，`--velocity W` 追加速度误差乘以 W 秒。平移速度也受 translation 缩放。默认平方损失，`--huber D` 对加权后的各残差启用 Huber 损失。
+- `--window N` 每 N 个采样间隔用实测状态重启训练仿真，降低长时累积误差对优化的影响。**最终报告始终整段回放**，不会用中间实测值纠正预测。合并 RMSE 只包含位置项，另列出各物理单位的独立位置和速度 RMSE。
+
+### 选择参数与物理约束
+
+默认辨识全部命名 hinge 和 slide 关节的 damping、armature、frictionloss。下界均为 0，上界取 7、1、7 与各初值两倍的较大值。自由基座和球关节作为状态参与回放。传入 `--params file.txt` 后，只拟合文件明确列出的项目。格式为类型、对象名、下界、上界。逗号连接的对象共享一个标量。示例适用于 [wheels.xml](examples/wheels.xml)。
+
+```text
+# 如左右轮硬件一致，可以测试共享黏性阻尼的假设
+damping left,right 0 0.4
+armature left 0 0.08
+armature right 0 0.08
+frictionloss left 0 0.5
+frictionloss right 0 0.5
+```
+
+`mass_scale wheel_l,wheel_r 0.7 1.4` 将同一比例乘到指定刚体的质量和主惯量。质心、惯性主轴保持不变。`gain_scale left_velocity 0.8 1.2` 对固定增益且无偏置或采用仿射偏置的执行器，等比缩放控制增益和反馈项。比例下界必须大于零。质量和电机增益可能互相补偿，建议固定已知项，用独立载荷和激励检验。共享关节参数以原值均数起步，比例以 1 起步，均裁剪到配置边界。报告中的对照为原始 XML。
+
+`--out DIR` 指定导出目录，默认当前目录。运行会覆盖目录中的 parameters.csv、fit.csv 和 fitted.mjb。第一个文件给出全部标量关节参数，第二个记录待估参数、初值、边界与触界状态。MJB 请使用同一 MuJoCo 版本加载。标准输出是逐段评分，标准错误输出优化进度。
+
+### 实现来源
+
+[原始项目](https://github.com/iit-DLSLab/sim2real-robot-identification/tree/253bf7ca53ca3519c20b58c27a8676a014441448) 提供 Go2 模型、采集方案及公开记录，保留 [BSD 3-Clause 许可](LICENSE)。本仓库实现离线辨识，未移植 ROS 2 采集和 Isaac Lab。方法选择可参考 [机器人惯性参数辨识综述与 BIRDy 基准](https://www.mdpi.com/2076-3417/11/9/4303) 和 [Storn 与 Price 的差分进化论文](https://doi.org/10.1023/A:1008202821328)。算法实现见 [参数映射](src/parameters.cpp)、[仿真残差](src/rollout.cpp) 和 [优化器](src/solver.cpp)。

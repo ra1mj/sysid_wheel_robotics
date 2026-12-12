@@ -1,0 +1,26 @@
+<mujoco model="freeflyer">
+  <option timestep="0.002" gravity="0 0 0"/>
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+  <worldbody>
+    <body name="bus">
+      <freejoint name="floating_base"/>
+      <geom type="box" size="0.24 0.17 0.13" mass="9.6"/>
+      <body name="upper_arm" pos="0.25 0 0">
+        <joint name="yaw" axis="0 0 1" stiffness="0.85"
+               damping="0.2" armature="0.024" frictionloss="0.075"/>
+        <geom type="capsule" size="0.025" fromto="0 0 0 0.32 0 0" mass="0.8"/>
+        <body name="forearm" pos="0.32 0 0">
+          <joint name="elbow" axis="0 1 0" stiffness="0.62"
+                 damping="0.12" armature="0.016" frictionloss="0.06"/>
+          <geom type="capsule" size="0.02" fromto="0 0 0 0.26 0 0" mass="0.4"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="yaw_drive" joint="yaw"/>
+    <motor name="elbow_drive" joint="elbow"/>
+  </actuator>
+</mujoco>

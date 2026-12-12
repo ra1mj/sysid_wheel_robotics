@@ -3,6 +3,7 @@ import base64
 import json
 import xml.etree.ElementTree as ET
 import hashlib
+import http.client
 from pathlib import Path
 import urllib.request
 import zipfile
@@ -36,7 +37,7 @@ for i, sha in enumerate([
                 if matches(raw):
                     path.write_bytes(raw)
                     break
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, http.client.HTTPException) as error:
                 print(error)
         else:
             raise RuntimeError(f"Could not retrieve verified {path}")

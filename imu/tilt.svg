@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="385" viewBox="0 0 820 385">
+<title>IMU 翻转测试 · 终点倾角误差</title>
+<rect width="820" height="385" fill="#f7f9fb" rx="16"/>
+<g font-family="Helvetica Neue, PingFang SC, sans-serif" fill="#153349" font-size="16">
+<text x="32" y="43" font-weight="bold" font-size="22">五次翻转的终点倾角误差</text>
+<text x="32" y="74">陀螺仪独立积分 · 角度越小越好</text>
+<circle cx="564" cy="41" r="6" fill="#9c5639"/><text x="580" y="47">校准前</text>
+<circle cx="676" cy="41" r="6" fill="#007e73"/><text x="692" y="47">校准后</text>
+<text x="32" y="120">+X → −X</text>
+<rect x="140" y="101" width="402.40" height="11" rx="3" fill="#9c5639"/>
+<text x="552.40" y="112" fill="#9c5639">1.85°</text>
+<rect x="140" y="119" width="318.38" height="11" rx="3" fill="#007e73"/>
+<text x="468.38" y="130" fill="#007e73">1.46°</text>
+<text x="32" y="177">−X → +Y</text>
+<rect x="140" y="158" width="569.71" height="11" rx="3" fill="#9c5639"/>
+<text x="719.71" y="169" fill="#9c5639">2.61°</text>
+<rect x="140" y="176" width="99.80" height="11" rx="3" fill="#007e73"/>
+<text x="249.80" y="187" fill="#007e73">0.46°</text>
+<text x="32" y="234">+Y → −Y</text>
+<rect x="140" y="215" width="188.15" height="11" rx="3" fill="#9c5639"/>
+<text x="338.15" y="226" fill="#9c5639">0.86°</text>
+<rect x="140" y="233" width="64.94" height="11" rx="3" fill="#007e73"/>
+<text x="214.94" y="244" fill="#007e73">0.30°</text>
+<text x="32" y="291">−Y → +Z</text>
+<rect x="140" y="272" width="134.17" height="11" rx="3" fill="#9c5639"/>
+<text x="284.17" y="283" fill="#9c5639">0.62°</text>
+<rect x="140" y="290" width="115.25" height="11" rx="3" fill="#007e73"/>
+<text x="265.25" y="301" fill="#007e73">0.53°</text>
+<text x="32" y="348">+Z → −Z</text>
+<rect x="140" y="329" width="556.38" height="11" rx="3" fill="#9c5639"/>
+<text x="706.38" y="340" fill="#9c5639">2.55°</text>
+<rect x="140" y="347" width="93.83" height="11" rx="3" fill="#007e73"/>
+<text x="243.83" y="358" fill="#007e73">0.43°</text>
+</g></svg>

@@ -1,0 +1,28 @@
+<mujoco model="wheels">
+  <option timestep="0.002"/>
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+  <worldbody>
+    <body name="stand" pos="0 0 0.19">
+      <geom type="box" size="0.17 0.135 0.045" mass="6"/>
+      <body name="wheel_l" pos="0 0.17 0">
+        <joint name="left" axis="0 1 0"
+               damping="0.057" armature="0.014" frictionloss="0.085"/>
+        <geom type="cylinder" size="0.085 0.023" zaxis="0 1 0" mass="0.8"/>
+      </body>
+      <body name="wheel_r" pos="0 -0.17 0">
+        <joint name="right" axis="0 1 0"
+               damping="0.057" armature="0.014" frictionloss="0.085"/>
+        <geom type="cylinder" size="0.085 0.023" zaxis="0 1 0" mass="0.8"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <!-- Filter the velocity reference before applying torque kv * (act - qvel). -->
+    <general name="left_velocity" joint="left" dyntype="filterexact" dynprm="0.016"
+             gainprm="0.52" biastype="affine" biasprm="0 0 -0.52"/>
+    <general name="right_velocity" joint="right" dyntype="filterexact" dynprm="0.016"
+             gainprm="0.52" biastype="affine" biasprm="0 0 -0.52"/>
+  </actuator>
+</mujoco>

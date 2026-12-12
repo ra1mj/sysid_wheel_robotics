@@ -1,0 +1,39 @@
+#pragma once
+#include "solver.hpp"
+#include <memory>
+#include <mujoco/mujoco.h>
+
+namespace sid {
+using Model = std::unique_ptr<mjModel, decltype(&mj_deleteModel)>;
+using Data = std::unique_ptr<mjData, decltype(&mj_deleteData)>;
+struct Parameter {
+  std::string type, targets;
+  std::vector<int> ids;
+  double initial;
+  Bound bound;
+};
+struct Recording {
+  std::string path;
+  Matrix rows;
+  int substeps;
+};
+struct Settings {
+  double velocity = 0, translation = 1;
+  int window = 0;
+};
+struct Error {
+  double q = 0, angle = 0, position = 0, angularVelocity = 0,
+         linearVelocity = 0;
+};
+using Spec = std::vector<Parameter>;
+Recording readTrace(const std::string &, const mjModel *);
+Spec parameters(const mjModel *, const std::string &);
+void applyParams(mjModel *, const Spec &, const Vec &);
+Vec simulate(const mjModel *, const Spec &, const Vec &,
+             const std::vector<Recording> &, const Settings &);
+Error measure(const mjModel *, const Spec &, const Vec &, const Recording &,
+              double translation);
+bool hasLinear(const mjModel *, int dof);
+std::string quotedCSV(const std::string &);
+void save(mjModel *, const Spec &, const Vec &);
+} // namespace sid

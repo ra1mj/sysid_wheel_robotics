@@ -1,0 +1,29 @@
+<mujoco model="arm">
+  <option timestep="0.002"/>
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+  <worldbody>
+    <geom name="rail" type="box" size="0.55 0.02 0.02" pos="0 0 0.85"/>
+    <body name="sled" pos="0 0 0.85">
+      <joint name="carriage" type="slide" axis="1 0 0"
+             damping="1.2" armature="0.12" frictionloss="0.26"/>
+      <geom type="box" size="0.07 0.05 0.04" mass="1.3"/>
+      <body name="link" pos="0 -0.07 0">
+        <joint name="shoulder" axis="0 1 0"
+               damping="0.18" armature="0.028" frictionloss="0.13"/>
+        <geom type="capsule" size="0.022" fromto="0 0 0 0 0 -0.32" mass="0.85"/>
+        <body name="tool" pos="0 0 -0.32">
+          <joint name="passive_wrist" axis="0 1 0" stiffness="1.5"
+                 damping="0.064" armature="0.006" frictionloss="0.028"/>
+          <geom type="capsule" size="0.018" fromto="0 0 0 0 0 -0.16" mass="0.36"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <!-- Controller order intentionally differs from the generalized coordinates. -->
+  <actuator>
+    <position name="pitch" joint="shoulder" kp="44" kv="3.4"/>
+    <position name="translate" joint="carriage" kp="480" kv="56"/>
+  </actuator>
+</mujoco>
