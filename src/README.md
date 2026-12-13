@@ -61,6 +61,7 @@ frictionloss right 0 0.5
 | `--iterations`、`--population`、`--generations`、`--seed`、`--threads` | 控制迭代次数、种群、代数、随机种子与最大工作线程数 |
 | `--translation W` | 将米乘 W 后与角度合并，默认 1 rad/m。可按特征长度的倒数选择 |
 | `--velocity W` | 追加速度误差乘 W 秒。平移速度也受 translation 缩放。默认只拟合位置 |
+| `--encoder-ticks N` | 可选。给定输出轴每圈有效计数，按半个刻度的舍入区间拟合 hinge 角度，区间内保留 0.001 倍残差。所有旋转轴共用 N，评分仍为原始误差。[五机型对照](../mjlab_tests/README.md) |
 | `--huber D` | 对加权后的各分量启用阈值 D 的 Huber 损失，默认平方损失 |
 | `--window N` | 训练时每 N 个采样间隔重启机械状态。最终报告仍做整段回放。合并 RMSE 只含位置项，另报各单位的速度误差 |
 

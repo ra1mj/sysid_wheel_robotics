@@ -2,7 +2,7 @@
 
 **用机器人已有的日志辨识动力学参数、校准 IMU，并用另一段运动验证结果。**
 
-[English](README.en.md) · [车载日志格式](onboard/README.md) · [IMU 校准](imu/README.md) · [MuJoCo 辨识](src/README.md) · [性能实测](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
+[English](README.en.md) · [车载日志格式](onboard/README.md) · [IMU 校准](imu/README.md) · [MuJoCo 辨识](src/README.md) · [mjlab 五机型](mjlab_tests/README.md) · [性能实测](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
 
 只记录了电机指令和编码器角度，也能估计轮速响应的延迟、时间常数、增益和死区。如果还能读到陀螺仪、电流、温度或电池管理系统（BMS）的数据，就能进一步分析左右轮差异、热机后的摩擦变化和整车耗电量。
 
@@ -85,6 +85,16 @@ python3 onboard/run.py train.csv test.csv --bin build/sensors --out data/my_run
 | [LG HG2 单体电芯](power/battery/README.md) 同一 RC 模型加入温度项 | 10 ℃ 下端电压 48.06 → 20.08 mV，40 ℃ 下 36.42 → 17.36 mV | 两条 HWFET 记录改善，25 ℃ US06 未改善 |
 
 四足实验采用固定基座回放，上游模型的原始训练划分未知。电芯结果来自单体记录。整车电热耦合和厂商字段导入另有合成测试，尚未用同一台实体机器人的完整日志验证。
+
+## 五机型 mjlab 仿真
+
+[跨机型实验](mjlab_tests/README.md) 使用 PiPER、OpenArm V1、宇树 G1、Gento Luna 和 Galbot One Golf 的公开模型。mjlab 在 CPU 上生成角度和控制记录，C++ 程序只拟合每台选定的三个关节附加惯量，再把结果放回 mjlab 验证。另有 G1 站立摆臂、Luna 与 Galbot 轮臂联动的接地测试。
+
+在 **12 位模拟编码器**的 Galbot 用例中，同样三段训练记录，普通 LM 的最差参数相对误差为 46.26%，混合搜索加刻度区间损失后为 1.21%。两者对量化角度的预测误差却很接近。仅凭轨迹拟合良好，无法证明物理参数准确。详见[六种配置的对照](mjlab_tests/identification.csv)和[逐关节结果](mjlab_tests/parameters_by_axis.csv)。
+
+![五台机器人附加惯量辨识与轮臂接地仿真](mjlab_tests/summary.png)
+
+mjlab 实验使用独立虚拟环境，首次运行会下载校验模型。按下面的步骤构建原生程序后，再按[仿真说明](mjlab_tests/README.md#复现)安装可选依赖。
 
 ## 可选的 MuJoCo 构建与测试
 

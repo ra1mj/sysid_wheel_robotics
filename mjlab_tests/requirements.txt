@@ -1,0 +1,6 @@
+# Separate from the MuJoCo 3.5 native build. Verified on macOS arm64 and CPython 3.13.
+mjlab==1.6.1
+mujoco==3.11.0
+mujoco-warp==3.11.0
+warp-lang==1.20.1
+torch==2.15.0

@@ -163,6 +163,11 @@ Vec simulate(const mjModel *base, const Spec &spec, const Vec &p,
     if (!sim.run(
             t, cfg,
             [&](int k, double dq, double dv) {
+              // Rounded encoders constrain a bin. Keep a weak gradient inside
+              // it to break ties. Evaluation always reports the raw error.
+              if (cfg.halfTick &&
+                  base->jnt_type[base->dof_jntid[k]] == mjJNT_HINGE)
+                dq -= .999 * clamp(dq, -cfg.halfTick, cfg.halfTick);
               r.push_back(dq * weight[k]);
               if (cfg.velocity > 0)
                 r.push_back(dv * weight[k] * cfg.velocity);

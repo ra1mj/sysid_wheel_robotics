@@ -28,6 +28,7 @@ const char *usage =
   --params FILE             lines: type target[,target] lower upper
   --train FILE              additional training trajectory (repeatable)
   --window N                train on N transitions at a time (default full)
+  --encoder-ticks N         output counts per revolution for hinge loss
   --velocity W              additional velocity residual multiplier (s)
   --translation W           position multiplier (rad/m, default 1)
   --huber D                 Huber threshold after weighting (default L2)
@@ -111,14 +112,17 @@ int main(int argc, char **argv) try {
       o.threads = integer(1, 128);
     else if (key == "--seed")
       o.seed = integer(0, 2147483647);
+    else if (key == "--encoder-ticks")
+      cfg.halfTick = std::acos(-1.0) / integer(2, 2147483647);
     else if (key == "--window")
       cfg.window = integer(1, 2147483647);
     else
       throw runtime_error("invalid option or value: " + key);
   }
   if (paths.size() < (replay ? 2u : 3u) || cfg.translation == 0 ||
-      (replay && (!config.empty() || !additional.empty() || cfg.window ||
-                  cfg.volts || cfg.amps || cfg.watts || cfg.thermal)) ||
+      (replay &&
+       (cfg.halfTick || !config.empty() || !additional.empty() || cfg.window ||
+        cfg.volts || cfg.amps || cfg.watts || cfg.thermal)) ||
       (powerFile.empty() &&
        (cfg.volts || cfg.amps || cfg.watts || cfg.thermal)) ||
       (o.solver != "lm" && o.solver != "de" && o.solver != "hybrid"))

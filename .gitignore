@@ -4,3 +4,5 @@ data/
 fitted.mjb
 parameters.csv
 fit.csv
+__pycache__/
+.venv-mjlab/

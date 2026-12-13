@@ -147,6 +147,20 @@ def check(exe, root):
     expected = np.sqrt(np.mean((full_error*[4, 1, 1])**2))
     np.testing.assert_allclose(float(metrics["fitted_rmse"]), expected, rtol=1e-8)
 
+    # Inside a half-tick bin, hinge residuals have 0.001 weight. The
+    # independent slide and the reported held-out error stay unmodified.
+    wobble = a.copy()
+    wobble[:, 2] *= 1.03
+    save("wobble.csv", wobble)
+    x, y = a[:, 1:3].T
+    expected_gain = (x @ x + 1e-6*1.03*(y @ y)) / (x @ x + 1e-6*(y @ y))
+    assert np.max(np.abs(y*(1.03-expected_gain))) < np.pi/64
+    p, rows, _ = fit("ticks", "--encoder-ticks", "64", train="wobble.csv")
+    np.testing.assert_allclose(p, [MASS/expected_gain], rtol=1e-6)
+    expected = (MASS/p[0]-1)*motors[:, 1:4]
+    np.testing.assert_allclose(float(rows[-1]["fitted_rmse"]), np.sqrt(np.mean(expected**2)), atol=1e-12)
+    fit("invalid_ticks", "--encoder-ticks", "1", fail="out of range")
+
     corrupted = a.copy()
     corrupted[6::9, 2] += 0.2
     save("outliers.csv", corrupted)

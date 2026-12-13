@@ -23,7 +23,7 @@ struct Recording {
   Matrix currents{};
 };
 struct Settings {
-  double velocity = 0, translation = 1;
+  double velocity = 0, translation = 1, halfTick = 0;
   int window = 0;
   bool onboard = false, fromRest = false;
   std::string iqMap;

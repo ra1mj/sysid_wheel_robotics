@@ -2,7 +2,7 @@
 
 **Identify robot dynamics and calibrate IMUs from onboard logs. Check the result on a second run.**
 
-[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [MuJoCo](src/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
+[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [MuJoCo](src/README.md) · [mjlab experiments](mjlab_tests/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
 
 Start with a command and an encoder angle to estimate delay, time constant, gain and dead zone. Add a gyro to compare the two wheels, signed current and local temperature to study changes in friction, or battery telemetry to estimate energy use.
 
@@ -83,6 +83,23 @@ All figures are root mean square errors on held-out samples. Each row has its ow
 | [LG HG2 cell](power/battery/README.md) · add temperature terms to a one-RC model | 48.06 → 20.08 mV at 10 °C and 36.42 → 17.36 mV at 40 °C | Both HWFET runs improved. The 25 °C US06 run did not |
 
 The quadruped experiments use fixed-base replay. The original calibration split of the upstream XML files is unknown. A single-cell test cannot establish pack accuracy. The coupled electrical, thermal and mechanical model still needs validation with synchronized data from a physical robot.
+
+## Five robots in mjlab
+
+The [mjlab benchmark](mjlab_tests/README.md) runs PiPER, OpenArm V1, Unitree G1, Gento Luna and Galbot One Golf on the CPU. We perturb the armature of three joints per robot, fit the C++ model using only commands and quantized encoder angles from rest, then replay a separate frequency sweep in mjlab. We also test standing arm motion on G1 and simultaneous wheel and arm motion on Luna and Galbot with floating bases and ground contact.
+
+![Three identification settings and base travel relative to an idle control](mjlab_tests/summary.png)
+
+On the Galbot model with simulated 12-bit encoders, using the same three training sweeps, the maximum relative parameter error was 46.26% with ordinary LM and 1.21% with hybrid search and an encoder interval loss. Both fits scored similarly against the quantized angles. A low tracking error alone does not establish parameter accuracy. See the [30 simulation cases](mjlab_tests/identification.csv), [joint-level estimates](mjlab_tests/parameters_by_axis.csv) and [three contact tests](mjlab_tests/contact.csv).
+
+Build the native executable as described below, then run the optional simulation in a separate environment to keep MuJoCo 3.11 isolated from the 3.5 native build. On first use, model preparation requires internet access. Luna needs bsdtar, unrar, 7zz or 7z. Add `--robots piper openarm` to run only the two arms.
+
+```sh
+python3.13 -m venv .venv-mjlab
+.venv-mjlab/bin/python -m pip install -r mjlab_tests/requirements.txt
+.venv-mjlab/bin/python -m mjlab_tests.run --out data/mjlab/benchmark
+.venv-mjlab/bin/python -m mjlab_tests.plot data/mjlab/benchmark
+```
 
 ## Optional MuJoCo build
 
