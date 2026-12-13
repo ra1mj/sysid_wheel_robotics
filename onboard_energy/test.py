@@ -111,6 +111,15 @@ def verify(exe, root):
         assert float(pred[0]['estimated_net_Wh']) == 0 and len(pred) == len(test)
         assert isclose(float(pred[-1]['estimated_net_Wh']), estimate, abs_tol=1e-9)
         initial = (root/profile).read_bytes()
+        # A frozen profile reproduces held-out scores. Its baseline fields
+        # describe the validation log because v1 stores no training mean.
+        frozen, = run('evaluate', profile, prefix+'_test.csv')
+        assert frozen.keys() == r.keys()
+        for key in r:
+            if not key.startswith('baseline_'):
+                assert frozen[key] == r[key]
+        assert isclose(float(frozen['baseline_net_Wh']), measured)
+        assert run('evaluate', profile, prefix+'_test.csv', '--window', '10')[0]['windows'] == '10'
         # Perturb only held-out BMS labels. Never modify the training result.
         idx = -2 if meter == 'ah' else -1
         for row in b[1:]:
@@ -121,6 +130,10 @@ def verify(exe, root):
         assert (root/'new.csv').read_bytes() == initial
         assert changed['estimated_net_Wh'] == r['estimated_net_Wh']
         assert changed['measured_net_Wh'] != r['measured_net_Wh']
+        scored, = run('evaluate', profile, 'altered.csv')
+        assert scored['estimated_net_Wh'] == r['estimated_net_Wh']
+        assert scored['window_rmse_W'] == changed['window_rmse_W'] != r['window_rmse_W']
+        assert (root/profile).read_bytes() == initial
 
     # Irregular samples and sparse signed VI labels. Labels are left-held,
     # and the terminal electrical sample must not enter the energy integral.
@@ -142,6 +155,10 @@ def verify(exe, root):
     run('fit','command_train.csv','command_test.csv','bad.csv','--window','100',reject=True)
     run('predict','command_profile.csv','driver_inputs.csv',reject=True)
     run('predict','driver_profile.csv','driver_test.csv',reject=True)
+    run('evaluate','command_profile.csv','driver_test.csv',reject=True)
+    run('evaluate','command_profile.csv','command_inputs.csv',reject=True)
+    run('evaluate','command_profile.csv','command_test.csv','--window','0',reject=True)
+    run('predict','command_profile.csv','command_inputs.csv','--window','5',reject=True)
     for reason in ['constant','missing','empty','time','nan','shape']:
         broken = table(train,['u','w'],'wh')
         if reason == 'constant':

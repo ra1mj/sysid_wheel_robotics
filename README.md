@@ -8,6 +8,18 @@
 
 13 个命令行工具用 C++17 做离线计算。Python 负责整理日志、生成示例和汇总报告。工具读取文件，不连接电机，也不向机器人发送指令。
 
+## 用日常工作日志自动更新参数
+
+[持续辨识与版本管理](onboard/DAILY.md) 按机器人编号维护本地参数库。每趟任务结束后，程序自动选取有效运动和静止段。新旧参数在同一份独立记录上比较，默认误差降低超过 5% 且通过通道检查才更新。支持逐轴保留、查看历史、导出和回退。只更新离线模型，不向控制器写参数。
+
+完成下方构建后，把已写完的任务 CSV 按时间顺序放入单台机器人的目录。每份文件先写成 `*.part` 再改名成 `*.csv`。首次导入会等待下一段独立数据。去掉 `--once` 即可持续监听。
+
+```sh
+mkdir -p data/inbox/robot-01
+python3 onboard/daily.py --robot robot-01 --bin build/sensors watch data/inbox/robot-01 --once
+python3 onboard/daily.py --robot robot-01 report
+```
+
 ## 先跑一个双轮示例
 
 需要 Git、CMake 3.18+、支持浮点 `std::from_chars` 和 `std::to_chars` 的 C++17 标准库，以及 Python 3。这个示例只用 Python 标准库，克隆后可离线运行，无需机器人、MuJoCo 或自备日志。以下命令使用 macOS 或 Linux 风格的 shell。
@@ -111,7 +123,7 @@ cmake --build build -j 4
 (cd build && ctest --output-on-failure)
 ```
 
-完整构建有 19 组离线测试。关闭 MuJoCo 时有 15 组，运行全部测试仍需 Python 和 NumPy。若 CTest 只找到一项，请检查 CMake 选中的 Python 解释器。另见[双轮模型拟合与回放](src/README.md)、[三种仿真机构](examples/README.md)和[性能对比](PERFORMANCE.md)。
+完整构建有 21 组离线测试。关闭 MuJoCo 时有 17 组，运行全部测试仍需 Python 和 NumPy。若 CTest 只找到一项，请检查 CMake 选中的 Python 解释器。另见[双轮模型拟合与回放](src/README.md)、[三种仿真机构](examples/README.md)和[性能对比](PERFORMANCE.md)。
 
 <details>
 <summary>复现公开记录实验</summary>

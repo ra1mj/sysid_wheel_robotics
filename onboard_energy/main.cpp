@@ -113,7 +113,7 @@ Data load(const string &file, bool labels) {
       header.resize(width - 2);
       meter = Meter::VI;
     } else
-      throw runtime_error("fit needs wh, ah,voltage or voltage,current at the "
+      throw runtime_error("need wh, ah,voltage or voltage,current at the "
                           "end of each log header");
   }
   auto f = parse(header);
@@ -401,6 +401,9 @@ Report report(const Blocks &blocks, const Model &m, double flat) {
       throw runtime_error("nonfinite model output");
   return r;
 }
+constexpr const char *reportHeader =
+    "split,windows,seconds,measured_net_Wh,baseline_net_Wh,estimated_net_Wh,"
+    "baseline_window_rmse_W,window_rmse_W,extrapolated_windows\n";
 void print(const string &label, const Report &r, size_t n) {
   cout << label << ',' << n << ',' << r.seconds << ',' << r.measured << ','
        << r.baseline << ',' << r.estimated << ',' << r.flatRms << ',' << r.rms
@@ -422,22 +425,36 @@ void predict(const Data &log, const Model &m) {
 } // namespace
 int main(int argc, char **argv) try {
   cout << setprecision(14);
-  if (argc == 4 && string(argv[1]) == "predict") {
-    auto model = readModel(argv[2]);
-    auto data = load(argv[3], false);
-    if (model.f.names() != data.format.names())
-      throw runtime_error("signals differ from training");
-    predict(data, model);
-    return 0;
-  }
-  if (!((argc == 5 || argc == 7) && string(argv[1]) == "fit") ||
-      (argc == 7 && string(argv[5]) != "--window"))
+  string mode = argc > 1 ? argv[1] : "";
+  int required = mode == "fit" ? 5 : 4;
+  bool hasWindow = argc == required + 2 && string(argv[required]) == "--window";
+  if ((mode != "fit" && mode != "predict" && mode != "evaluate") ||
+      (argc != required && (!hasWindow || mode == "predict")))
     throw runtime_error(
         "usage: onboard_energy_id fit train.csv test.csv profile.csv [--window "
-        "seconds] or predict profile.csv inputs.csv");
-  double window = argc == 7 ? number(argv[6]) : 5;
+        "seconds] or predict profile.csv inputs.csv or evaluate profile.csv "
+        "test.csv [--window seconds]\n"
+        "evaluate uses the test mean for baseline columns only");
+  double window = hasWindow ? number(argv[required + 1]) : 5;
   if (!(window > 0))
     throw runtime_error("window must be positive");
+  if (mode != "fit") {
+    auto model = readModel(argv[2]);
+    auto data = load(argv[3], mode == "evaluate");
+    if (model.f.names() != data.format.names())
+      throw runtime_error("signals differ from training");
+    if (mode == "predict") {
+      predict(data, model);
+      return 0;
+    }
+    auto blocks = aggregate(data, window, false);
+    // The v1 profile does not retain the training mean. Only the baseline
+    // columns are descriptive statistics of the new metered log.
+    auto test = report(blocks, model, meanW(blocks));
+    cout << reportHeader;
+    print("test", test, blocks.size());
+    return 0;
+  }
   auto a = load(argv[2], true), b = load(argv[3], true);
   if (filesystem::equivalent(argv[2], argv[3]))
     throw runtime_error("use separate train and test files");
@@ -454,8 +471,7 @@ int main(int argc, char **argv) try {
   auto training = report(trainBlocks, model, baseline),
        test = report(testBlocks, model, baseline);
   save(model, argv[4]);
-  cout << "split,windows,seconds,measured_net_Wh,baseline_net_Wh,estimated_net_"
-          "Wh,baseline_window_rmse_W,window_rmse_W,extrapolated_windows\n";
+  cout << reportHeader;
   print("train", training, trainBlocks.size());
   print("test", test, testBlocks.size());
   cerr << "active feature mask " << model.mask << "\n";

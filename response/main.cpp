@@ -28,6 +28,7 @@ constexpr const char *usage =
             [--max-tau 2] [--initial-speed 0] [--profile model.csv]
             [--out validation.csv] train.csv test.csv
 response_id --predict model.csv [--initial-speed 0] controls.csv
+response_id --evaluate model.csv [--window 5] [--initial-speed 0] test.csv
 Headers: time,[joint,]command,q[,voltage] (unwrapped rad),
          time,[joint,]command,current[,voltage] (--current, A)
          time,[joint,]command[,voltage] (--predict)
@@ -36,7 +37,7 @@ struct Options {
   bool current = false, duty = false;
   size_t window = 5;
   double delay = .15, tau = 2, speed = 0;
-  string profile, out, predict;
+  string profile, out, predict, evaluate;
   vector<string> files;
   size_t stride() const { return current ? 1 : window; }
 };
@@ -50,8 +51,10 @@ Options parse(int argc, char **argv) {
   const map<string, double *> numbers{{"--max-delay", &o.delay},
                                       {"--max-tau", &o.tau},
                                       {"--initial-speed", &o.speed}};
-  const map<string, string *> paths{
-      {"--profile", &o.profile}, {"--out", &o.out}, {"--predict", &o.predict}};
+  const map<string, string *> paths{{"--profile", &o.profile},
+                                    {"--out", &o.out},
+                                    {"--predict", &o.predict},
+                                    {"--evaluate", &o.evaluate}};
   for (int i = 1; i < argc; ++i) {
     string flag = argv[i];
     auto value = [&]() {
@@ -70,16 +73,18 @@ Options parse(int argc, char **argv) {
       o.window = size_t(w);
     } else if (auto x = numbers.find(flag); x != numbers.end())
       *x->second = number(value());
-    else if (auto x = paths.find(flag); x != paths.end())
+    else if (auto x = paths.find(flag); x != paths.end()) {
       *x->second = value();
-    else if (flag.empty() || flag[0] == '-')
+      if (x->second->empty())
+        throw runtime_error(usage);
+    } else if (flag.empty() || flag[0] == '-')
       throw runtime_error(usage);
     else
       o.files.push_back(flag);
   }
-  if (!o.predict.empty()) {
+  if (!o.predict.empty() || !o.evaluate.empty()) {
     if (o.files.size() != 1 || o.current || o.duty || !o.profile.empty() ||
-        !o.out.empty())
+        !o.out.empty() || (!o.predict.empty() && !o.evaluate.empty()))
       throw runtime_error(usage);
   } else {
     if (o.files.size() != 2 || !(o.delay > 0 && o.tau > 0) ||
@@ -460,8 +465,8 @@ void writeModel(ostream &out, const string &name, const Options &o, Model m) {
   out << name << ',' << descriptor(o) << ',' << m.delay << ',' << m.tau << ','
       << m.dead << ',' << m.gain;
 }
-void predict(Options o) {
-  ifstream f(o.predict);
+void replay(Options o) {
+  ifstream f(o.evaluate.empty() ? o.predict : o.evaluate);
   string line;
   if (!getline(f, line) || fields(line).text != profileHead)
     throw runtime_error("invalid response profile");
@@ -486,11 +491,21 @@ void predict(Options o) {
   auto input = load(o.files[0], o);
   if (input.size() != models.size())
     throw runtime_error("joint mismatch");
+  for (const auto &[name, a] : input)
+    if (!models.count(name))
+      throw runtime_error("unknown joint: " + name);
+  if (!o.evaluate.empty()) {
+    map<string, double> errors;
+    for (const auto &[name, a] : input)
+      errors[name] = score(a, o, models.at(name)).rmse;
+    cout << "joint,test_rmse\n";
+    for (const auto &[name, rmse] : errors)
+      cout << name << ',' << rmse << '\n';
+    return;
+  }
   cout << (o.current ? "time,joint,current_A\n"
                      : "time,joint,relative_q_rad,speed_rad_s\n");
   for (const auto &[name, a] : input) {
-    if (!models.count(name))
-      throw runtime_error("unknown joint: " + name);
     auto r = rollout(a, models.at(name), o.speed);
     for (size_t i = 0; i < a.size(); i++) {
       if (!isfinite(r.q[i]) || !isfinite(r.y[i]))
@@ -519,8 +534,8 @@ int main(int argc, char **argv) try {
   }
   Options o = parse(argc, argv);
   cout << setprecision(15);
-  if (!o.predict.empty()) {
-    predict(o);
+  if (!o.predict.empty() || !o.evaluate.empty()) {
+    replay(o);
     return 0;
   }
   auto train = load(o.files[0], o), test = load(o.files[1], o);

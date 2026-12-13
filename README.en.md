@@ -8,6 +8,18 @@ Start with a command and an encoder angle to estimate delay, time constant, gain
 
 The 13 command-line tools do their numerical work in C++17. Python scripts prepare datasets, run experiments and assemble reports. The tools work offline on files and never send commands to a robot. The detailed module guides and generated Markdown reports are in Chinese. CLI options, CSV headers and model parameters are in English.
 
+## Learn from completed work shifts
+
+[Continuous identification and versioning](onboard/DAILY.md) keeps a local SQLite registry per robot. After building the tools, put each independent run in its own time-ordered CSV. Write a temporary file and rename it to `*.csv` once closed. The first usable recording supplies training data. On the next one, a candidate must reduce RMSE by more than 5% against both a baseline and the current model when available. Per-channel checks can reject an update. The registry supports history, export and rollback. Hardware settings remain unchanged.
+
+```sh
+mkdir -p data/inbox/robot-01
+python3 onboard/daily.py --robot robot-01 --bin build/sensors watch data/inbox/robot-01 --once
+python3 onboard/daily.py --robot robot-01 status
+```
+
+Omit `--once` to monitor the folder. The workflow uses existing telemetry. It skips pack energy calibration without pack measurements and gyro calibration without repeated stationary intervals.
+
 ## Run the two-wheel example
 
 You need Git, CMake 3.18+, a C++17 standard library with floating-point `std::from_chars` and `std::to_chars`, and Python 3. After cloning, this example runs offline with the Python standard library. It needs no hardware, simulator or existing logs. The commands use a Unix shell.
@@ -116,7 +128,7 @@ cmake --build build -j 4
 (cd build && ctest --output-on-failure)
 ```
 
-The full suite has 19 offline tests. The build without MuJoCo has 15 tests and still needs Python and NumPy to run all of them. If CTest lists a single test, check the Python interpreter found by CMake.
+The full suite has 21 offline tests. The build without MuJoCo has 17 tests and still needs Python and NumPy to run all of them. If CTest lists a single test, check the Python interpreter found by CMake.
 
 ### Identify a model and replay it
 

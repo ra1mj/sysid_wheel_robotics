@@ -87,7 +87,17 @@ double score(const Rows &rows, const Fit &model) {
   double sum = 0;
   for (auto &row : rows)
     sum = hypot(sum, regression::error<8>(row, model.beta));
+  if (!isfinite(sum))
+    throw runtime_error("non-finite score");
   return sum / sqrt(rows.size());
+}
+size_t outsideRange(const Log &log, const string &sensor, double lo, double hi) {
+  size_t count = 0;
+  for (size_t i = 0; i < log.rows.size(); i++) {
+    double t = log.at(i, sensor);
+    count += t < lo || t > hi;
+  }
+  return count;
 }
 bool physical(const Fit &model, double lo, double hi) {
   auto &p = model.beta;
@@ -155,13 +165,11 @@ void identify(const Log &train, const Log &test, const string &axis,
     }
   }
   auto te = blocks(test, axis, cfg, ref, thermal);
-  size_t outside = 0;
-  if (thermal)
-    for (size_t i = 0; i < test.rows.size(); i++) {
-      double t = test.at(i, sensor);
-      if (t < lo || t > hi)
-        outside++;
-    }
+  size_t outside = thermal ? outsideRange(test, sensor, lo, hi) : 0;
+  // The constant term predicts the mean observed on moving training windows.
+  Fit baseline{};
+  for (auto &row : tr)
+    baseline.beta[3] += row[8] / tr.size();
   bool valid = physical(chosen, lo - ref, hi - ref);
   if (!valid)
     cerr << "warning: " << axis
@@ -178,23 +186,99 @@ void identify(const Log &train, const Log &test, const string &axis,
   out << ',' << outside;
   for (int j = 0; j < 8; j++)
     out << ',' << chosen.beta[j];
-  out << '\n';
+  out << ',' << score(te, baseline) << ',';
+  if (withTemp)
+    out << lo << ',' << hi;
+  else
+    out << ',';
+  out << ',' << cfg.signal.substr(0, cfg.signal.size() - 1) << ',' << cfg.window
+      << ',' << cfg.minSpeed << '\n';
+}
+
+// Replay an immutable fit on the same validation windows as its challenger.
+void evaluate(const string &path, const string &header, const Log &test,
+              const Settings &cfg, ostream &out) {
+  ifstream input(path);
+  string line;
+  auto readLine = [&] {
+    if (!getline(input, line))
+      throw runtime_error("missing model or axis in " + path);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+  };
+  readLine();
+  if (line != header)
+    throw runtime_error("unexpected model header or units");
+  auto axes = test.axes(cfg.signal);
+  if (axes.empty())
+    throw runtime_error("missing validation feedback");
+  for (auto &axis : axes) {
+    readLine();
+    csv::Row r{line};
+    if (r.next() != axis)
+      throw runtime_error("model axes do not match validation");
+    auto selection = r.next();
+    bool thermal = selection == "thermal";
+    bool withTemp = selection != "no_temp";
+    if (!thermal && withTemp && selection != "limited_span" &&
+        selection != "no_cv_gain" && selection != "nonphysical" &&
+        selection != "insufficient_excitation")
+      throw runtime_error("unknown model selection");
+    if (r.number() != 1)
+      throw runtime_error("refusing nonphysical model");
+    for (int i = 0; i < 5; i++)
+      r.number(); // old counts and scores never enter the new evaluation
+    auto temperature = [&] {
+      if (withTemp)
+        return r.number();
+      if (r.text.empty() || r.text.front() != ',')
+        throw runtime_error("unexpected model temperature");
+      r.text.remove_prefix(1);
+      return 0.;
+    };
+    double ref = temperature();
+    r.number(); // old out-of-range count
+    Fit model{};
+    for (int i = 0; i < 8; i++) {
+      model.beta[i] = r.number();
+      if (!thermal && i >= 4 && model.beta[i] != 0)
+        throw runtime_error("unexpected thermal coefficient");
+    }
+    r.number(); // old baseline
+    double lo = temperature(), hi = temperature();
+    if (lo > ref || ref > hi || (thermal && hi - lo < 3) ||
+        !physical(model, lo - ref, hi - ref))
+      throw runtime_error("invalid model parameters or temperature range");
+    if (r.name() + ":" != cfg.signal || r.number() != cfg.window ||
+        r.number() != cfg.minSpeed)
+      throw runtime_error("model signal or window settings do not match");
+    r.finish();
+    auto te = blocks(test, axis, cfg, ref, thermal);
+    auto outside = thermal ? outsideRange(test, "temp:" + axis, lo, hi) : 0;
+    out << axis << ',' << te.size() << ',' << score(te, model) << ','
+        << outside << '\n';
+  }
+  if (getline(input, line) || input.bad())
+    throw runtime_error("unexpected model rows or read error");
 }
 } // namespace
 int main(int argc, char **argv) try {
   constexpr auto usage =
       "current_id train.csv test.csv [--signal iq|tau_est|motor_A] [--window "
-      "frames] [--min-speed "
-      "rad_s]\nCSV: time,q:axis,iq:axis[,temp:axis],... (rad, signed A, local "
+      "frames] [--min-speed rad_s]\n"
+      "current_id --evaluate model.csv test.csv [same settings as fit]\n"
+      "CSV: time,q:axis,iq:axis[,temp:axis],... (rad, signed A, local "
       "degrees C)";
   if (argc == 2 && string(argv[1]) == "--help") {
     cout << usage << '\n';
     return 0;
   }
-  if (argc < 3 || argc % 2 != 1)
+  bool frozen = argc > 1 && string(argv[1]) == "--evaluate";
+  int first = frozen ? 2 : 1;
+  if (argc < first + 2 || (argc - first) % 2 != 0)
     throw runtime_error(usage);
   Settings cfg;
-  for (int i = 3; i < argc; i += 2) {
+  for (int i = first + 2; i < argc; i += 2) {
     if (string(argv[i]) == "--signal") {
       cfg.signal = string(argv[i + 1]) + ":";
       if (cfg.signal != "iq:" && cfg.signal != "tau_est:" &&
@@ -211,16 +295,14 @@ int main(int argc, char **argv) try {
     else
       throw runtime_error(usage);
   }
-  Log train(argv[1]), test(argv[2]);
-  if (filesystem::equivalent(argv[1], argv[2]))
+  Log test(argv[first + 1]);
+  if (filesystem::equivalent(argv[first], argv[first + 1]))
     throw runtime_error("use separate recordings");
-  auto axes = train.axes(cfg.signal);
-  if (axes.empty() || axes != test.axes(cfg.signal))
-    throw runtime_error("matching feedback columns required");
-  ostringstream out;
+  ostringstream out, header;
   bool torque = cfg.signal == "tau_est:";
   string unit = torque ? "Nm" : "A";
-  out << setprecision(12)
+  out << setprecision(17);
+  header
       << "axis,selection,physical,train_windows,test_windows,train_rmse_"
       << unit << ",fixed_test_rmse_" << unit << ",test_rmse_" << unit
       << ",ref_C,out_of_range,"
@@ -228,9 +310,20 @@ int main(int argc, char **argv) try {
               ? "J_proxy,b_proxy,Fc_proxy,bias_Nm,dJ_dT,db_dT,dFc_dT,dbias_dT"
               : "J_over_K,b_over_K,Fc_over_K,bias_A,dJ_over_K_dT,db_over_K_dT,"
                 "dFc_over_K_dT,dbias_dT")
-      << "\n";
-  for (auto &axis : axes)
-    identify(train, test, axis, cfg, out);
+      << ",baseline_rmse_" << unit
+      << ",min_temp_C,max_temp_C,signal,window,min_speed";
+  if (frozen) {
+    out << "axis,test_windows,test_rmse_" << unit << ",out_of_range\n";
+    evaluate(argv[first], header.str(), test, cfg, out);
+  } else {
+    Log train(argv[first]);
+    auto axes = train.axes(cfg.signal);
+    if (axes.empty() || axes != test.axes(cfg.signal))
+      throw runtime_error("matching feedback columns required");
+    out << header.str() << '\n';
+    for (auto &axis : axes)
+      identify(train, test, axis, cfg, out);
+  }
   cout << out.str();
   return 0;
 } catch (const exception &e) {

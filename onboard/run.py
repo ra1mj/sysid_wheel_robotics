@@ -89,6 +89,30 @@ def hold_temperature(log, age):
                 values[i] = previous
 
 
+def energy_columns(log, axes, meter, iq_all, temp, measured):
+    head = ["time"]
+    cols = [log["time"]]
+    for k, j in enumerate(axes):
+        t, q = log["time"], log["q:" + j]
+        if not iq_all:
+            head.append(f"u{k}")
+            cols.append(log["u:" + j])
+        head.append(f"w{k}")
+        cols.append(
+            log["v:" + j]
+            if measured
+            else [0.0] + [(q[i] - q[i - 1]) / (t[i] - t[i - 1]) for i in range(1, len(q))]
+        )
+        if iq_all:
+            head.append(f"iq{k}")
+            cols.append(log["iq:" + j])
+        if temp:
+            head.append(f"temp{k}")
+            cols.append(log["temp:" + j])
+    head.extend({"bus_V": "voltage", "bus_A": "current"}.get(k, k) for k in meter)
+    return head, zip(*cols, *(log[k] for k in meter))
+
+
 def project(args, root, logs):
     a, b = logs
     for log in logs:
@@ -210,30 +234,7 @@ def project(args, root, logs):
         if not measured:
             notes.append("能耗特征使用相邻编码器角度的后向差分，初始速度按静止处理。")
 
-        def energy(log):
-            head = ["time"]
-            cols = [log["time"]]
-            for k, j in enumerate(axes):
-                t, q = log["time"], log["q:" + j]
-                if not iq_all:
-                    head.append(f"u{k}")
-                    cols.append(log["u:" + j])
-                head.append(f"w{k}")
-                cols.append(
-                    log["v:" + j]
-                    if measured
-                    else [0.0] + [(q[i] - q[i - 1]) / (t[i] - t[i - 1]) for i in range(1, len(q))]
-                )
-                if iq_all:
-                    head.append(f"iq{k}")
-                    cols.append(log["iq:" + j])
-                if temp:
-                    head.append(f"temp{k}")
-                    cols.append(log["temp:" + j])
-            head.extend({"bus_V": "voltage", "bus_A": "current"}.get(k, k) for k in meter)
-            return head, zip(*cols, *(log[k] for k in meter))
-
-        files = pair("energy", energy)
+        files = pair("energy", lambda log: energy_columns(log, axes, meter, iq_all, temp, measured))
         jobs.append(
             (
                 "energy",

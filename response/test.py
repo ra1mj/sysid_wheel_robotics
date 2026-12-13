@@ -80,7 +80,7 @@ def check(root, exe):
             raise AssertionError((args,p.returncode,p.stderr))
         return list(csv.DictReader(StringIO(p.stdout)))
 
-    def verify(name, specs, **options):
+    def verify(name, specs, window=5, **options):
         current, duty = options.get("current"), options.get("duty")
         args = (["--current"] if current else []) + (["--duty"] if duty else [])
         profile, out = name+".csv", name+"_report.csv"
@@ -88,9 +88,13 @@ def check(root, exe):
         generate(root/train,specs,train=True,**options)
         truth = generate(root/test,specs,train=False,**options)
         speed_arg = ["--initial-speed",str(options.get("initial_speed",0.))]
-        args += speed_arg
+        score_args = [*speed_arg, "--window", str(window)]
+        args += score_args
         summary = run(*args,"--profile",profile,"--out",out,train,test)
         assert len(summary)==len(specs)
+        assert run("--evaluate", profile, *score_args, test) == [
+            {"joint": row["joint"], "test_rmse": row["test_rmse"]} for row in summary
+        ]
         prediction = run("--predict",profile,*speed_arg,name+"_test_controls.csv")
         for row in summary:
             j = row["joint"]
@@ -113,12 +117,12 @@ def check(root, exe):
             assert isfinite(rmse) and rmse < (.025 if not current else .01)
         with (root/out).open() as f:
             rows = list(csv.DictReader(f))
-            assert len(rows)==(530-(1 if current else 5))*len(specs)
+            assert len(rows)==(530-(1 if current else window))*len(specs)
             assert all(len(row)==8 for row in rows)
 
     verify("wheel", {"left":(.032,.127,.078,13.3),"right":(.0155,.093,.052,-9.7)})
     verify("driver", {"axis":(.0084,.028,1.65,.41)},current=True,duty=True)
-    verify("nonzero", {"axis":(.025,.158,.095,6.5)},initial_speed=1.6,noise=False)
+    verify("nonzero", {"axis":(.025,.158,.095,6.5)},window=7,initial_speed=1.6,noise=False)
     # A driver with current commands needs no bus voltage record. Optional
     # single-axis format has no joint field and works with CRLF line endings.
     for split in ("train", "test"):
@@ -166,6 +170,17 @@ def check(root, exe):
         row[3] = "0"
     write(root/"other.csv",held)
     run("--profile","refit.csv","wheel_train.csv","other.csv")
+    assert (root/"refit.csv").read_bytes()==(root/"wheel.csv").read_bytes()
+    # An incumbent is frozen. Different observations must change its score.
+    assert run("--evaluate","wheel.csv","other.csv") != run("--evaluate","wheel.csv","wheel_test.csv")
+    run("--evaluate","wheel.csv","--out","wheel.csv","wheel_test.csv",reject=True)
+    run("--evaluate","wheel.csv","--predict","wheel.csv","wheel_test.csv",reject=True)
+    run("--evaluate","wheel.csv","wheel_test_controls.csv",reject=True)
+    profile = (root/"wheel.csv").read_text()
+    for bad in (profile.replace("right,", "another,"), profile.replace("right,", "left,"),
+                profile.replace("speed,", "current,", 1), profile.replace("command,", "command,nan,", 1)):
+        (root/"bad_profile.csv").write_text(bad)
+        run("--evaluate","bad_profile.csv","wheel_test.csv",reject=True)
     assert (root/"refit.csv").read_bytes()==(root/"wheel.csv").read_bytes()
 
     run("wheel_train.csv","wheel_train.csv",reject=True)

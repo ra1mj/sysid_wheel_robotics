@@ -46,6 +46,21 @@ def write(path, phase, hot=True, fixed=False, reverse=True):
 
 
 def check(root):
+    model = root / "model.csv"
+
+    def evaluate(*options, reject=False):
+        p = subprocess.run(
+            [exe, "--evaluate", "model.csv", "test.csv", *options],
+            cwd=root,
+            text=True,
+            capture_output=True,
+        )
+        if reject:
+            assert p.returncode == 1 and not p.stdout, p
+            return
+        assert not p.returncode, p.stderr
+        return list(csv.DictReader(p.stdout.splitlines()))[0]
+
     def run(reject=False):
         p = subprocess.run(
             [exe, "train.csv", "test.csv"], cwd=root, text=True, capture_output=True
@@ -56,7 +71,12 @@ def check(root):
         if p.returncode:
             raise RuntimeError(p.stderr)
         print(p.stdout.strip().splitlines()[1])
-        return list(csv.DictReader(p.stdout.splitlines()))[0]
+        row = list(csv.DictReader(p.stdout.splitlines()))[0]
+        model.write_text(p.stdout)
+        replay = evaluate()
+        fields = ["axis", "test_windows", "test_rmse_A", "out_of_range"]
+        assert replay == {key: row[key] for key in fields}
+        return row
 
     tr, te = root / "train.csv", root / "test.csv"
     write(tr, 0.02, reverse=False)
@@ -78,6 +98,7 @@ def check(root):
     tr.write_text(signed)
     row = run()
     assert row["selection"] == "thermal"
+    assert float(row["fixed_test_rmse_A"]) < float(row["baseline_rmse_A"])
     assert float(row["test_rmse_A"]) < 0.25 * float(row["fixed_test_rmse_A"])
     names = ["J_over_K", "b_over_K", "Fc_over_K", "bias_A"]
     for k, truth, rate in zip(names, base, slope):
@@ -86,15 +107,35 @@ def check(root):
         ["dJ_over_K_dT", "db_over_K_dT", "dFc_over_K_dT", "dbias_dT"], slope
     ):
         assert abs(float(row[k]) - rate) < 0.0006
-    saved = te.read_text()
+    saved, frozen = te.read_text(), model.read_text()
     write(te, 2.4)
+    new_score = evaluate()
     changed = run()
+    assert new_score["test_rmse_A"] == changed["test_rmse_A"] != row["test_rmse_A"]
     assert all(
         row[k] == changed[k]
         for k in row
-        if not k.startswith("test_") and k not in ["out_of_range", "fixed_test_rmse_A"]
+        if not k.startswith("test_")
+        and k not in ["out_of_range", "fixed_test_rmse_A", "baseline_rmse_A"]
     )
+    model.write_text(frozen)
+    lines = saved.splitlines()
+    lines[1] = lines[1].rsplit(",", 1)[0] + ",80"
+    te.write_text("\n".join(lines) + "\n")
+    assert int(evaluate()["out_of_range"]) == int(row["out_of_range"]) + 1
+    te.write_text(saved.replace("iq:L", "motor_A:L"))
+    evaluate("--signal", "motor_A", reject=True)
     te.write_text(saved)
+    evaluate("--window", "16", reject=True)
+    for invalid in [
+        frozen.replace(row["J_over_K"], "nan"),
+        frozen.replace("L,thermal", "R,thermal"),
+        frozen.replace("thermal,1,", "thermal,0,"),
+        frozen + frozen.splitlines()[1] + "\n",
+    ]:
+        model.write_text(invalid)
+        evaluate(reject=True)
+    model.write_text(frozen)
 
 
 with TemporaryDirectory() as tmp:
