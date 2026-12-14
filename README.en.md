@@ -8,6 +8,10 @@ Start with a command and an encoder angle to estimate delay, time constant, gain
 
 The 13 command-line tools do their numerical work in C++17. Python scripts prepare datasets, run experiments and assemble reports. The tools work offline on files and never send commands to a robot. The detailed module guides and generated Markdown reports are in Chinese. CLI options, CSV headers and model parameters are in English.
 
+## ONNX deployment
+
+The optional [ONNX packager and C++17 runtime](deploy/README.md) apply accepted gyro biases before policy normalization and export separate response, load and power predictors. They preserve the policy interface and Exploy memory feedback. The included mjlab G1 example uses an untrained policy and an injected bias to test numerical equivalence. Build with `WITH_ONNX=ON` and an ONNX Runtime SDK. Hardware settings are untouched.
+
 ## Learn from completed work shifts
 
 [Continuous identification and versioning](onboard/DAILY.md) keeps a local SQLite registry per robot. After building the tools, put each independent run in its own time-ordered CSV. Write a temporary file and rename it to `*.csv` once closed. The first usable recording supplies training data. On the next one, a candidate must reduce RMSE by more than 5% against both a baseline and the current model when available. Per-channel checks can reject an update. The registry supports history, export and rollback. Hardware settings remain unchanged.

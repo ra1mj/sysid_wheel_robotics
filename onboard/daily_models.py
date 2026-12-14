@@ -162,7 +162,7 @@ def samples(log):
     yield (
         "energy:pack",
         encode(head, rows),
-        dict(fields=[axes, head, measured], samples=len(times), digest=digest),
+        dict(fields=[axes, head, measured], samples=len(times), dt=dt, digest=digest),
     )
 
 

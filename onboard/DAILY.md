@@ -92,3 +92,5 @@ python3 onboard/daily.py --robot demo status
 导出目录包含 `manifest.json`、逐通道的 CSV 参数和对应训练、验证记录标识。响应参数可交给 `response_id --predict` 或 `response_id --evaluate`，负载参数可交给 `current_id --evaluate` 并指定相同的 `--signal`，整包模型可交给 `onboard_energy_id predict` 或 `evaluate`。这些单项工具读取各自格式的测试段，详见[响应](../response/README.md)、[负载](README.md)和[能耗](../onboard_energy/README.md)。陀螺仪的校正值为原始读数减去 `bias_rad_s`。
 
 一次导入使用一个 SQLite 事务。通过的通道一起生成新快照。回退会追加一个版本、清空待训练片段并保留历史和去重记录。v0 表示空库。默认文件为 `data/fleet/<机器人编号>.sqlite3`，可用全局选项 `--store` 更换目录。数据库含日志文件名、摘要、历史参数、评分及每通道最近一份压缩的训练数据，应按原始日志管理。仓库默认忽略 `data/`。
+
+导出的快照也可以[生成 ONNX 部署包并用 C++ 验证](../deploy/README.md)。模型切换由部署端显式选择版本。

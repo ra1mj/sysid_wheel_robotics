@@ -76,7 +76,7 @@ def rollback(db, target):
 def compatible(key, a, b):
     if a["source"] != b["source"]:
         return False
-    if "dt" in a and abs(a["dt"] / b["dt"] - 1) > 0.05:
+    if "dt" in a and "dt" in b and abs(a["dt"] / b["dt"] - 1) > 0.05:
         return False
     if key.partition(":")[0] in LOADS:
         return a["fields"][:2] == b["fields"][:2]
@@ -173,6 +173,7 @@ def export(db, args):
             with (Path(tmp) / file).open("x", encoding="utf-8") as output:
                 output.write(model.pop("profile"))
             model["file"] = file
+            model["sha256"] = hashlib.sha256((Path(tmp) / file).read_bytes()).hexdigest()
         manifest = dict(robot=args.robot, version=number, models=models)
         (Path(tmp) / "manifest.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
