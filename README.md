@@ -13,7 +13,7 @@
 需要 Git、CMake 3.18+、支持浮点 `std::from_chars` 和 `std::to_chars` 的 C++17 标准库，以及 Python 3。这个示例只用 Python 标准库，克隆后可离线运行，无需机器人、MuJoCo 或自备日志。以下命令使用 macOS 或 Linux 风格的 shell。
 
 ```sh
-git clone https://github.com/zffgithub/sysid_wheel_robotics.git
+git clone https://github.com/ra1mj/sysid_wheel_robotics.git
 cd sysid_wheel_robotics
 cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build/sensors -j 4
