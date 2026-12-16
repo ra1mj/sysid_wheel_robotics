@@ -1,5 +1,7 @@
 # 六轴 IMU 校准与验收
 
+要用两段记录比较校正前后的误差，可从 [IMU Lab 独立验证](lab/README.md) 开始。网页支持合成样例、导入 CSV 和只读采集 WT931C。[24 姿态夹具图纸](lab/fixture/README.md) 包含装配图、参数化模型、STL 和 P2S 打印工程。
+
 想判断标定是否值得用，可以先看**未参与拟合的运动**。下图来自 [imucal 的公开 Ferraris 记录](https://github.com/mad-lab-fau/imucal/tree/8716e4c50bbb7044918b747f38b26cb0a6420910/example_data)。用陀螺数据独立积分五次翻转，把预测出的终点重力方向和已知摆放方向比较。倾角 RMSE 从 **1.891° 降到 0.761°**。五次都改善，第一次仍有 1.46° 误差。
 
 ![五次翻转的原始与校正终点误差](tilt.svg)

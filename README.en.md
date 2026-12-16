@@ -2,7 +2,7 @@
 
 **Identify robot dynamics and calibrate IMUs from onboard logs. Check the result on a second run.**
 
-[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [MuJoCo](src/README.md) · [mjlab experiments](mjlab_tests/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
+[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [IMU validation](imu/lab/README.md) · [Fixture files](imu/lab/fixture/README.md) · [MuJoCo](src/README.md) · [mjlab experiments](mjlab_tests/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
 
 Start with a command and an encoder angle to estimate delay, time constant, gain and dead zone. Add a gyro to compare the two wheels, signed current and local temperature to study changes in friction, or battery telemetry to estimate energy use.
 
@@ -13,7 +13,7 @@ The 13 command-line tools do their numerical work in C++17. Python scripts prepa
 You need Git, CMake 3.18+, a C++17 standard library with floating-point `std::from_chars` and `std::to_chars`, and Python 3. After cloning, this example runs offline with the Python standard library. It needs no hardware, simulator or existing logs. The commands use a Unix shell.
 
 ```sh
-git clone https://github.com/ra1mj/sysid_wheel_robotics.git
+git clone https://github.com/zffgithub/sysid_wheel_robotics.git
 cd sysid_wheel_robotics
 cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build/sensors -j 4
@@ -62,6 +62,7 @@ For decoded vendor CSV files use `--source unitree`, `--source odrive` or `--sou
 | Differential-drive wheel angles and gyro yaw rate | Wheel radius ratios, gyro bias and relative delay | [`gyro_drive_id`](drive/gyro/README.md) |
 | Wheel angles and independent planar poses | Differential, mecanum or three-wheel omni geometry | [`drive_id`](drive/README.md) |
 | Six-axis IMU | Bias, scale factors and cross-axis response, including [hand rotations without a turntable](imu/SELF.md) | [`imu_id`](imu/README.md) |
+| WT931C or two separate IMU recordings | Compare errors on a held-out run, export a report and follow the optional [24-pose fixture guide](imu/lab/fixture/README.md) | [IMU Lab](imu/lab/README.md) (Chinese UI) |
 | Multiple static orientations or a long stationary recording | Accelerometer ellipsoid correction or overlapping Allan deviation | [`imu_ellipsoid`](imu/ELLIPSOID.md) · [`imu_noise`](imu/NOISE.md) |
 | Angle, velocity and signed torque | Single-axis inertia, damping, friction and optional gravity terms | [`torque_id`](torque/README.md) |
 | Drive signals and intermittent BMS readings | Window power and net pack energy | [`onboard_energy_id`](onboard_energy/README.md) |

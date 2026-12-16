@@ -2,7 +2,7 @@
 
 **用机器人已有的日志辨识动力学参数、校准 IMU，并用另一段运动验证结果。**
 
-[English](README.en.md) · [车载日志格式](onboard/README.md) · [IMU 校准](imu/README.md) · [MuJoCo 辨识](src/README.md) · [mjlab 五机型](mjlab_tests/README.md) · [性能实测](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
+[English](README.en.md) · [车载日志格式](onboard/README.md) · [IMU 校准](imu/README.md) · [IMU 独立验证](imu/lab/README.md) · [夹具图纸](imu/lab/fixture/README.md) · [MuJoCo 辨识](src/README.md) · [mjlab 五机型](mjlab_tests/README.md) · [性能实测](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
 
 只记录了电机指令和编码器角度，也能估计轮速响应的延迟、时间常数、增益和死区。如果还能读到陀螺仪、电流、温度或电池管理系统（BMS）的数据，就能进一步分析左右轮差异、热机后的摩擦变化和整车耗电量。
 
@@ -13,7 +13,7 @@
 需要 Git、CMake 3.18+、支持浮点 `std::from_chars` 和 `std::to_chars` 的 C++17 标准库，以及 Python 3。这个示例只用 Python 标准库，克隆后可离线运行，无需机器人、MuJoCo 或自备日志。以下命令使用 macOS 或 Linux 风格的 shell。
 
 ```sh
-git clone https://github.com/ra1mj/sysid_wheel_robotics.git
+git clone https://github.com/zffgithub/sysid_wheel_robotics.git
 cd sysid_wheel_robotics
 cmake -S . -B build/sensors -DWITH_MUJOCO=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build/sensors -j 4
@@ -60,6 +60,7 @@ python3 onboard/run.py train.csv test.csv --bin build/sensors --out data/my_run
 | 差速轮角与车身垂直轴角速度 | 左右轮半径比、陀螺零偏、信号时延 | [`gyro_drive_id`](drive/gyro/README.md) |
 | 轮角与独立平面位姿 | 差速、麦克纳姆或三轮全向底盘的几何参数 | [`drive_id`](drive/README.md) |
 | 六轴 IMU 记录 | [手动翻转自校准](imu/SELF.md)、已知姿态校准、温漂与轴间耦合 | [`imu_id`](imu/README.md) |
+| WT931C 或两段独立采集的 IMU 记录 | 比较验证集校正前后的误差，导出报告。可用 [24 姿态夹具](imu/lab/fixture/README.md) 引导采集 | [IMU Lab](imu/lab/README.md) |
 | 多方向静止均值或长静置记录 | 加速度计椭球校正或六轴 Allan 偏差 | [`imu_ellipsoid`](imu/ELLIPSOID.md) · [`imu_noise`](imu/NOISE.md) |
 | 角度、速度和有符号力矩 | 独立关节的惯量、阻尼、干摩擦及重力项 | [`torque_id`](torque/README.md) |
 | 轮速、驱动器数据和低频 BMS 记录 | 整车窗口功率和净耗电量 | [`onboard_energy_id`](onboard_energy/README.md) |

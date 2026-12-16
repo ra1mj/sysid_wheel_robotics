@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>IMU Lab · WT931C</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/model.js"></script>
+    <link rel="stylesheet" href="/calibration.css" />
+    <script defer src="/calibration.js"></script>
+    <link rel="stylesheet" href="/fixture.css" />
+    <link rel="stylesheet" href="/fixture-assembly.css" />
+    <script defer src="/fixture-view.js"></script>
+    <script defer src="/fixture-assembly.js"></script>
+    <script defer src="/fixture.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <a class="brand" href="#live"><img src="/mark.svg" alt="" />IMU Lab</a>
+      <nav id="nav"></nav>
+      <div class="sideBottom">
+        <button class="sideLink" data-act="help" data-icon="help">使用指南</button>
+        <section class="device">
+          <div>
+            <span class="portIcon" data-icon="chip"></span>
+            <div><strong>WT931C</strong><small>TTL / 232</small></div>
+          </div>
+          <div class="readonly" data-icon="shield">只读模式</div>
+        </section>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div class="topTitle">
+          <h1 id="title">实时监控</h1>
+          <span id="status" class="tag">准备中</span>
+        </div>
+        <div class="actions">
+          <button id="globalStop" class="danger" data-act="stop" hidden></button>
+          <button class="secondary" data-act="library" data-icon="files">
+            记录库<span id="libraryCount"></span>
+          </button>
+          <button id="source" class="solid" data-act="source" data-icon="plug">连接设备</button>
+          <button id="demo" data-act="demo" hidden>演示</button>
+        </div>
+      </header>
+      <div class="bodyArea">
+        <div id="fault" role="alert" hidden></div>
+        <div id="page"></div>
+      </div>
+    </main>
+    <dialog id="drawer">
+      <div class="heading">
+        <h2 id="dialogTitle"></h2>
+        <button class="icon" data-act="close" data-icon="x" aria-label="关闭"></button>
+      </div>
+      <div id="dialogContent"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
