@@ -1,0 +1,128 @@
+.fixtureAssembly {
+  --inset: clamp(16px, 2vw, 28px);
+  padding: var(--inset);
+  scroll-margin-top: 10px;
+}
+.assemblyHeader,
+.assemblyControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.assemblySteps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+.assemblySteps button {
+  min-height: 42px;
+  background: var(--sub);
+  color: var(--muted);
+  font-size: 14px;
+  padding-inline: 4px;
+}
+.assemblySteps span {
+  font: 12px var(--mono);
+}
+.assemblySteps button[aria-current='step'] {
+  color: var(--mint);
+  background: var(--mintbg);
+  border-color: #2a655a;
+  font-weight: 600;
+}
+.assemblySteps button:hover {
+  color: var(--fg);
+  border-color: #547483;
+}
+.assemblyPage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.13fr);
+  gap: var(--inset);
+  align-items: center;
+}
+.assemblyPage figure {
+  min-width: 0;
+  margin: 0;
+  background:
+    radial-gradient(ellipse closest-side, #213d4e96, transparent),
+    linear-gradient(#26374440 1px, transparent 1px) center / 32px 32px,
+    linear-gradient(90deg, #26374440 1px, transparent 1px) center / 32px 32px,
+    #0d151e;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  text-align: center;
+  padding-top: 14px;
+}
+.assemblyPage img {
+  display: block;
+  object-fit: contain;
+  width: 100%;
+  height: clamp(255px, 35vh, 385px);
+}
+.assemblyPage figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 10px 8px 14px;
+}
+.assemblyCopy h3 {
+  font-size: clamp(18px, 1.6vw, 23px);
+}
+.assemblyCopy ul {
+  margin: 16px 0;
+  padding-left: 18px;
+  color: #bbc9d8;
+  line-height: 1.8;
+}
+.assemblyCopy li::marker {
+  color: var(--mint);
+}
+.assemblyCopy li + li {
+  margin-top: 10px;
+}
+.assemblyCopy b {
+  color: var(--fg);
+}
+.assemblyControls {
+  border-top: 1px solid var(--edge);
+  margin-top: var(--inset);
+  padding-top: 16px;
+}
+.assemblyControls button {
+  min-width: 98px;
+}
+@media (max-width: 800px) {
+  .assemblyPage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .assemblyPage img {
+    height: clamp(180px, 29vh, 280px);
+  }
+}
+@media (max-width: 480px) {
+  .assemblySteps {
+    gap: 5px;
+    margin: 12px 0;
+  }
+  .assemblySteps button {
+    gap: 4px;
+    min-height: 38px;
+    font-size: 13px;
+  }
+  .assemblySteps span {
+    font-size: 11px;
+  }
+  .assemblyCopy ul {
+    font-size: 13px;
+    margin: 10px 0 12px;
+  }
+  .assemblyCopy li + li {
+    margin-top: 6px;
+  }
+  .assemblyControls button {
+    min-width: 76px;
+    padding-inline: 10px;
+  }
+}

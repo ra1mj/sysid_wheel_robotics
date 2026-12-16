@@ -2,7 +2,7 @@
 
 **Identify robot dynamics and calibrate IMUs from onboard logs. Check the result on a second run.**
 
-[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [MuJoCo](src/README.md) · [mjlab experiments](mjlab_tests/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
+[简体中文](README.md) · [Log format](onboard/README.md) · [IMU](imu/README.md) · [IMU validation](imu/lab/README.md) · [Fixture files](imu/lab/fixture/README.md) · [MuJoCo](src/README.md) · [mjlab experiments](mjlab_tests/README.md) · [Benchmarks](PERFORMANCE.md) · [BSD-3-Clause](LICENSE)
 
 Start with a command and an encoder angle to estimate delay, time constant, gain and dead zone. Add a gyro to compare the two wheels, signed current and local temperature to study changes in friction, or battery telemetry to estimate energy use.
 
@@ -62,6 +62,7 @@ For decoded vendor CSV files use `--source unitree`, `--source odrive` or `--sou
 | Differential-drive wheel angles and gyro yaw rate | Wheel radius ratios, gyro bias and relative delay | [`gyro_drive_id`](drive/gyro/README.md) |
 | Wheel angles and independent planar poses | Differential, mecanum or three-wheel omni geometry | [`drive_id`](drive/README.md) |
 | Six-axis IMU | Bias, scale factors and cross-axis response, including [hand rotations without a turntable](imu/SELF.md) | [`imu_id`](imu/README.md) |
+| WT931C or two separate IMU recordings | Compare errors on a held-out run, export a report and follow the optional [24-pose fixture guide](imu/lab/fixture/README.md) | [IMU Lab](imu/lab/README.md) (Chinese UI) |
 | Multiple static orientations or a long stationary recording | Accelerometer ellipsoid correction or overlapping Allan deviation | [`imu_ellipsoid`](imu/ELLIPSOID.md) · [`imu_noise`](imu/NOISE.md) |
 | Angle, velocity and signed torque | Single-axis inertia, damping, friction and optional gravity terms | [`torque_id`](torque/README.md) |
 | Drive signals and intermittent BMS readings | Window power and net pack energy | [`onboard_energy_id`](onboard_energy/README.md) |
@@ -80,6 +81,7 @@ All figures are root mean square errors on held-out samples. Each row has its ow
 | [Go2](GO2.md) · train on one recording, evaluate the other three, rotate the split | 0.011586 → 0.005879 rad | A 49.25% reduction from uniform initial values. The upstream calibrated model still scores slightly better at 0.005824 rad |
 | [Pegasus](pegasus/README.md) · train on three records, test on three faster ones | 0.012051 → 0.009947 rad | A 17.46% improvement over the upstream model. Velocity error rose slightly on recording 5 |
 | [Ferraris IMU](imu/README.md) · five held-out rotations | 1.891° → 0.761° | Endpoint tilt error within one session. Gravity cannot validate absolute heading |
+| [WT931C held-out run](imu/lab/experiments/wt931c-2026-12-16/) · 13 stationary segments | 0.014797 → 0.001408 m/s² | Accelerometer norm RMSE fell by 90.49% after ellipsoid correction. A timing gap blocked gyro calibration. Magnetic coverage was 4/6 |
 | [LG HG2 cell](power/battery/README.md) · add temperature terms to a one-RC model | 48.06 → 20.08 mV at 10 °C and 36.42 → 17.36 mV at 40 °C | Both HWFET runs improved. The 25 °C US06 run did not |
 
 The quadruped experiments use fixed-base replay. The original calibration split of the upstream XML files is unknown. A single-cell test cannot establish pack accuracy. The coupled electrical, thermal and mechanical model still needs validation with synchronized data from a physical robot.

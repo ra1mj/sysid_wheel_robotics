@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.cache/
+runs/
+.ruff_cache/
+
+# Local previews and generated print jobs
+output/
+fixture/build/
+*.gcode
+*.gcode.3mf

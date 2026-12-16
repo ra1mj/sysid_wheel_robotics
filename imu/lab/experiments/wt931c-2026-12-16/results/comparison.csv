@@ -1,0 +1,4 @@
+method,unit,raw_rmse,intermediate,intermediate_rmse,corrected_rmse,improved_over_raw_and_intermediate
+six,m/s²,0.014796756073710384,,,0.009763588761262407,True
+ellipsoid,m/s²,0.014796756073710384,,,0.0014078726926638736,True
+mag,%,10.92781949595345,sphere,1.8740376465871127,1.8314046805500213,True
