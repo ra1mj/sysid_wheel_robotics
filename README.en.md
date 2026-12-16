@@ -81,6 +81,7 @@ All figures are root mean square errors on held-out samples. Each row has its ow
 | [Go2](GO2.md) · train on one recording, evaluate the other three, rotate the split | 0.011586 → 0.005879 rad | A 49.25% reduction from uniform initial values. The upstream calibrated model still scores slightly better at 0.005824 rad |
 | [Pegasus](pegasus/README.md) · train on three records, test on three faster ones | 0.012051 → 0.009947 rad | A 17.46% improvement over the upstream model. Velocity error rose slightly on recording 5 |
 | [Ferraris IMU](imu/README.md) · five held-out rotations | 1.891° → 0.761° | Endpoint tilt error within one session. Gravity cannot validate absolute heading |
+| [WT931C held-out run](imu/lab/experiments/wt931c-2026-12-16/) · 13 stationary segments | 0.014797 → 0.001408 m/s² | Accelerometer norm RMSE fell by 90.49% after ellipsoid correction. A timing gap blocked gyro calibration. Magnetic coverage was 4/6 |
 | [LG HG2 cell](power/battery/README.md) · add temperature terms to a one-RC model | 48.06 → 20.08 mV at 10 °C and 36.42 → 17.36 mV at 40 °C | Both HWFET runs improved. The 25 °C US06 run did not |
 
 The quadruped experiments use fixed-base replay. The original calibration split of the upstream XML files is unknown. A single-cell test cannot establish pack accuracy. The coupled electrical, thermal and mechanical model still needs validation with synchronized data from a physical robot.
